@@ -1,0 +1,4 @@
+# recorded clips stay local (large video files)
+clips/
+*.webm
+*.mp4

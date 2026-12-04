@@ -49,6 +49,7 @@
   </select>
   <button id="throw" class="primary">Throw (Space)</button>
   <button id="rec" class="rec">● Record clip (R)</button>
+  <button id="recset" class="rec" title="Records the 8-shot list from CLIPS.md, one file per shot">🎬 Record clip set (8)</button>
   <label><input type="checkbox" id="phone" checked> Phone-camera frame</label>
   <label><input type="checkbox" id="vertical" checked> Vertical 9:16 (V)</label>
   <label><input type="checkbox" id="replay" checked> Auto-replay</label>
@@ -985,19 +986,25 @@ function classify(f) {
   else if (ROCK.mass >= 5 || I > 0.9) type = 'column';
   else if (I < 0.4) type = 'kerplunk';
   else type = 'crown';
-  const perfect = f.clean && theta < 12 && (type === 'rip' || Math.random() < 0.25);
-  Object.assign(f, { speed: s, theta, I, type, perfect });
+  let perfect = f.clean && theta < 12 && (type === 'rip' || Math.random() < 0.25);
+  let In = I;
+  if (S.force) {  // scripted shot from the clip set
+    if (S.force.type && preset.surface !== 'ice') type = S.force.type;
+    if ('perfect' in S.force) perfect = S.force.perfect;
+    if (S.force.minI) In = Math.max(In, S.force.minI);
+  }
+  Object.assign(f, { speed: s, theta, I: In, type, perfect });
 }
 
 function throwRock() {
   if (S.state !== 'idle') return;
   Sfx.resume(); clearFX(); resetIce();
   rockMesh.visible = true; S.handOn = true; S.clipT0 = realT;
-  setState('peek');
+  setState(S.force && S.force.skipPeek ? 'windup' : 'peek');
 }
 function release() {
   const yaw = rand(-5, 5) * DEG, elev = rand(...preset.elev) * DEG;
-  const clean = Math.random() < 0.45;
+  const clean = S.force && 'clean' in S.force ? S.force.clean : Math.random() < 0.45;
   const sp = preset.power * rand(0.92, 1.08) * (clean ? 1.08 : 1);
   const v0 = new V3(Math.sin(yaw) * Math.cos(elev), Math.sin(elev), Math.cos(yaw) * Math.cos(elev)).multiplyScalar(sp);
   const p0 = rockMesh.position.clone(); p0.z = Math.max(p0.z, 0.2);
@@ -1055,6 +1062,7 @@ function reactionHUD(f) {
   let pool;
   if (t === 'rip') pool = FRIEND.rip; else if (t === 'ice') pool = FRIEND.ice;
   else { const sc = f.I + (f.perfect ? 0.5 : 0) + (f.clean ? 0.1 : 0); pool = sc < 0.45 ? FRIEND.weak : sc < 0.65 ? FRIEND.ok : sc < 0.85 ? FRIEND.good : FRIEND.great; }
+  if (S.force && S.force.friend) pool = FRIEND[S.force.friend];
   say(pick(pool), { y: 0.8, size: 26, delay: 0.9, dur: 3.0, bubble: true });
 }
 
@@ -1244,7 +1252,7 @@ function drawHUD(rdt) {
 // recording (canvas + HUD + audio → webm download)
 // =====================================================================
 const rec = { on: false, mr: null, chunks: [], canvas: document.createElement('canvas'), ctx: null, n: 0 };
-function startRec() {
+function startRec(name = null, throwDelay = 0) {
   if (rec.on) return;
   if (!window.MediaRecorder) { setStats('Recording is not supported in this browser.'); return; }
   Sfx.init(); Sfx.resume();
@@ -1253,17 +1261,65 @@ function startRec() {
   if (Sfx.ok) Sfx.dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
   const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '';
   rec.mr = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 10_000_000 } : undefined);
-  rec.chunks = [];
-  rec.mr.ondataavailable = e => { if (e.data.size) rec.chunks.push(e.data); };
-  rec.mr.onstop = () => {
-    const type = rec.mr.mimeType || 'video/webm', blob = new Blob(rec.chunks, { type });
+  const mr = rec.mr, chunks = rec.chunks = [];
+  const base = name || `cliff-rocks_${presetKey}_${String(++rec.n).padStart(2, '0')}`;
+  mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  mr.onstop = () => {
+    const type = mr.mimeType || 'video/webm', blob = new Blob(chunks, { type });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = `cliff-rocks_${presetKey}_${String(++rec.n).padStart(2, '0')}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
+    a.download = `${base}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
-  rec.mr.start(); rec.on = true; $('rec').classList.add('on'); $('rec').textContent = '■ Recording…';
-  S.recThrow = true;
-  if (S.state === 'idle') throwRock(); else S.recThrow = false;
+  mr.start(); rec.on = true; $('rec').classList.add('on'); $('rec').textContent = '■ Recording…';
+  S.recThrow = true; S.clipT0 = realT;
+  if (S.state !== 'idle') S.recThrow = false;
+  else if (throwDelay > 0) setTimeout(throwRock, throwDelay * 1000);
+  else throwRock();
+}
+
+// ---------- step 3: scripted clip set (one click records every shot to its own file)
+const SHOTS = [
+  { id: '01-quarry-crown',        cliff: 'quarry', type: 'crown',     clean: true,  friend: 'good' },
+  { id: '02-quarry-bellyflop',    cliff: 'quarry', type: 'bellyflop', clean: false, friend: 'weak' },
+  { id: '03-lake-column',         cliff: 'lake',   type: 'column',    clean: true,  friend: 'great' },
+  { id: '04-ice-smash',           cliff: 'ice',                       clean: true,  friend: 'ice' },
+  { id: '05-coast-big-crown',     cliff: 'coast',  type: 'crown',     clean: true,  perfect: true, minI: 1.0, friend: 'great' },
+  { id: '06-coast-column-replay', cliff: 'coast',  type: 'column',    clean: true,  minI: 0.9, friend: 'great', replay: true },
+  { id: '07-lake-kerplunk',       cliff: 'lake',   type: 'kerplunk',  clean: false, friend: 'ok' },
+  { id: '08-fjord-rip-300m',      cliff: 'fjord',  type: 'rip',       clean: true,  perfect: true, friend: 'rip', skipPeek: true },
+];
+let batch = null;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function recordSet() {
+  if (batch) { batch.cancel = true; $('recset').textContent = '… stopping after this clip'; return; }
+  if (!window.MediaRecorder) { setStats('Recording is not supported in this browser.'); return; }
+  batch = { cancel: false };
+  const saved = { replay: opts.replay, recReplay: opts.recReplay, auto: opts.auto, phone: opts.phone };
+  opts.auto = false; opts.phone = true;
+  $('recset').classList.add('on');
+  Sfx.init(); Sfx.resume();
+  try {
+    for (let i = 0; i < SHOTS.length && !batch.cancel; i++) {
+      const sh = SHOTS[i];
+      if (!batch.cancel) $('recset').textContent = `■ Stop set · ${i + 1}/${SHOTS.length} ${sh.id}`;
+      setCliff(sh.cliff);
+      opts.replay = opts.recReplay = !!sh.replay;
+      S.force = sh;
+      await sleep(1200);
+      startRec(`cliff-rocks_${sh.id}`, 0.7);
+      const t0 = performance.now();
+      while ((rec.on || S.state !== 'idle') && performance.now() - t0 < 60000) await sleep(200);
+      if (rec.on) stopRec();
+      S.force = null;
+      await sleep(900);
+    }
+  } finally {
+    S.force = null; Object.assign(opts, saved);
+    for (const k of ['replay', 'recReplay', 'auto', 'phone']) $(k).checked = opts[k];
+    $('recset').classList.remove('on'); $('recset').textContent = `🎬 Record clip set (${SHOTS.length})`;
+    setStats(batch.cancel ? 'Clip set stopped.' : `Clip set done: ${SHOTS.length} files in your Downloads folder.`);
+    batch = null;
+  }
 }
 function stopRec() {
   if (!rec.on) return;
@@ -1333,12 +1389,13 @@ function setCliff(key) { if (S.state !== 'idle') endThrow(); $('cliff').value = 
 $('cliff').addEventListener('change', e => setCliff(e.target.value));
 $('splash').addEventListener('change', e => { opts.splash = e.target.value; });
 $('throw').addEventListener('click', () => { Sfx.init(); throwRock(); });
-$('rec').addEventListener('click', () => rec.on ? stopRec() : startRec());
+$('rec').addEventListener('click', () => { if (batch) return; rec.on ? stopRec() : startRec(); });
+$('recset').addEventListener('click', () => { const st = $('start'); if (st) { Sfx.init(); Sfx.setEcho(preset.height); st.remove(); } recordSet(); });
 for (const id of ['phone', 'vertical', 'replay', 'recReplay', 'auto']) $(id).addEventListener('change', e => { opts[id] = e.target.checked; if (id === 'vertical') layout(); });
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT') return;
   if (e.code === 'Space') { e.preventDefault(); Sfx.init(); throwRock(); }
-  else if (e.code === 'KeyR') rec.on ? stopRec() : startRec();
+  else if (e.code === 'KeyR') { if (!batch) rec.on ? stopRec() : startRec(); }
   else if (e.code === 'KeyH') document.body.classList.toggle('hide-ui');
   else if (e.code === 'KeyV') { $('vertical').checked = opts.vertical = !opts.vertical; layout(); }
   else if (/^Digit[1-5]$/.test(e.code)) setCliff(['quarry', 'lake', 'ice', 'coast', 'fjord'][+e.code.slice(5) - 1]);
