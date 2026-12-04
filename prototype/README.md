@@ -22,6 +22,8 @@ Then open http://localhost:8137/phase0/ in Chrome or Edge (needs internet for Th
 | V | Toggle vertical 9:16 |
 | H | Hide the control panel |
 
+**Stock sounds (step 2):** drop `.wav`/`.mp3` files into `phase0/sfx/` with the names listed in [phase0/sfx/README.md](phase0/sfx/README.md) and they replace the synthesised layers; the panel's "Sound:" line shows what loaded, and the Crown / Column / Rip / Ice buttons play an impact without throwing.
+
 The panel can also force a splash type (Crown, Column, Rip, Kerplunk, Bellyflop), toggle the phone-camera frame, auto-replay and an auto-throw loop.
 
 ## What's in each throw

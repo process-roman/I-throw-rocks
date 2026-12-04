@@ -17,6 +17,7 @@
   #ui button.primary { background: #e8a23a; border-color: #e8a23a; color: #1a1206; font-weight: 700; }
   #ui button.rec { background: #4a1c1c; border-color: #8a2a2a; }
   #ui button.rec.on { background: #d33; border-color: #d33; color: #fff; }
+  #soundcheck { display: flex; gap: 4px; } #soundcheck button { flex: 1; padding: 4px 2px; font-size: 11px; }
   #stats { font-size: 11px; line-height: 1.5; opacity: .8; font-variant-numeric: tabular-nums; white-space: pre-line; min-height: 4.5em; }
   #ui .keys { font-size: 11px; opacity: .45; }
   body.hide-ui #ui { display: none; }
@@ -53,6 +54,10 @@
   <label><input type="checkbox" id="replay" checked> Auto-replay</label>
   <label><input type="checkbox" id="recReplay"> Include replay in clip</label>
   <label><input type="checkbox" id="auto"> Auto-throw loop</label>
+  <div class="row" id="soundcheck" title="Play an impact sound without throwing">
+    <button data-snd="crown">Crown</button><button data-snd="column">Column</button><button data-snd="rip">Rip</button><button data-snd="ice">Ice</button>
+  </div>
+  <div id="sfx" class="keys">Sound: click to start</div>
   <div id="stats">Press Space to throw.</div>
   <div class="keys">Space throw · R record · H hide panel · V vertical · 1–5 cliffs</div>
 </div>
@@ -822,13 +827,42 @@ const Sfx = {
     const ws = ctx.createBufferSource(); ws.buffer = brown; ws.loop = true;
     this.windF = ctx.createBiquadFilter(); this.windF.type = 'bandpass'; this.windF.frequency.value = 420; this.windF.Q.value = 0.7;
     this.windG = ctx.createGain(); this.windG.gain.value = 0;
-    ws.connect(this.windF); this.windF.connect(this.windG); this.windG.connect(this.master); ws.start();
+    ws.connect(this.windF); this.windF.connect(this.windG); this.windG.connect(this.master); ws.start(); this.windSrc = ws;
     const wv = ctx.createBufferSource(); wv.buffer = brown; wv.loop = true; wv.playbackRate.value = 0.7;
     const wf = ctx.createBiquadFilter(); wf.type = 'lowpass'; wf.frequency.value = 380;
     this.waveG = ctx.createGain(); this.waveG.gain.value = 0.16;
     const lfo = ctx.createOscillator(); lfo.frequency.value = 0.12; const lg = ctx.createGain(); lg.gain.value = 0.07; lfo.connect(lg); lg.connect(this.waveG.gain); lfo.start();
-    wv.connect(wf); wf.connect(this.waveG); this.waveG.connect(this.master); wv.start();
+    wv.connect(wf); wf.connect(this.waveG); this.waveG.connect(this.master); wv.start(); this.waveSrc = wv;
     this.ok = true; this.setWind(0.3);
+    this.loadSamples();
+  },
+  // ---- optional stock sounds: drop files into phase0/sfx/ (see sfx/README.md); anything missing stays synthesised
+  samples: {},
+  SAMPLE_NAMES: ['thunk', 'splash', 'spray', 'bloop', 'crack', 'pew', 'boom', 'tinkle', 'release', 'wind', 'waves'],
+  async loadSamples() {
+    await Promise.all(this.SAMPLE_NAMES.map(async n => {
+      for (const ext of ['wav', 'mp3', 'ogg']) {
+        try {
+          const r = await fetch(`sfx/${n}.${ext}`, { cache: 'no-store' });
+          if (!r.ok) continue;
+          this.samples[n] = await this.ctx.decodeAudioData(await r.arrayBuffer());
+          return;
+        } catch (e) { /* not found or not decodable: keep the synth layer */ }
+      }
+    }));
+    const loop = (buf, src, dest) => { src.disconnect(); const s = this.ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(dest); s.start(); };
+    if (this.samples.wind) loop(this.samples.wind, this.windSrc, this.windG);
+    if (this.samples.waves) loop(this.samples.waves, this.waveSrc, this.waveG);
+    const got = Object.keys(this.samples);
+    $('sfx').textContent = got.length ? `Sound: ${got.length} file(s) — ${got.join(', ')}; rest synthesised` : 'Sound: all synthesised (no files in sfx/)';
+  },
+  play(name, { t, gain = 1, rate = 1, echo = 0 }) {
+    const b = this.samples[name]; if (!b) return false;
+    const s = this.ctx.createBufferSource(); s.buffer = b; s.playbackRate.value = rate * rand(0.95, 1.05);
+    const g = this.ctx.createGain(); g.gain.value = gain;
+    s.connect(g); g.connect(this.master);
+    if (echo) { const e = this.ctx.createGain(); e.gain.value = echo; g.connect(e); e.connect(this.echoIn); }
+    s.start(t); return true;
   },
   resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); },
   setEcho(H) { this.echoTime = clamp(0.45 + H / 150, 0.5, 1.6); if (this.ok) this.delay.delayTime.setTargetAtTime(this.echoTime, this.ctx.currentTime, 0.05); },
@@ -858,36 +892,45 @@ const Sfx = {
   now() { return this.ok ? this.ctx.currentTime : 0; },
   release(clean) {
     if (!this.ok) return; const t = this.now();
-    this.noise({ t, dur: 0.32, f: 350, f1: 1600, q: 0.8, gain: 0.28 });
+    if (!this.play('release', { t, gain: 0.8 })) this.noise({ t, dur: 0.32, f: 350, f1: 1600, q: 0.8, gain: 0.28 });
     if (clean) { this.tone({ t: t + 0.01, dur: 0.06, type: 'triangle', f: 2400, gain: 0.12 }); this.tone({ t: t + 0.03, dur: 0.09, f: 3600, gain: 0.06 }); }
   },
   tick() { if (this.ok) this.tone({ t: this.now(), dur: 0.03, type: 'triangle', f: 1800, gain: 0.045 }); },
-  tink() { if (!this.ok) return; const now = this.now(); if (now - (this._tk || 0) < 0.04) return; this._tk = now; this.noise({ t: now, dur: 0.05, f: rand(3000, 8000), q: 6, gain: rand(0.04, 0.09) }); },
+  tink() { if (!this.ok) return; const now = this.now(); if (now - (this._tk || 0) < 0.04) return; this._tk = now; if (!this.play('tinkle', { t: now, gain: rand(0.25, 0.5), rate: rand(0.85, 1.3) })) this.noise({ t: now, dur: 0.05, f: rand(3000, 8000), q: 6, gain: rand(0.04, 0.09) }); },
   flutter() { if (!this.ok) return; const t = this.now() + 0.3; for (let i = 0; i < 10; i++) this.noise({ t: t + i * 0.05 + rand(0, 0.02), dur: 0.04, f: 600, q: 1.5, gain: 0.05 }); },
   perfect() { if (!this.ok) return; const t = this.now() + 0.25; [880, 1320, 1760, 2640].forEach((f, i) => this.tone({ t: t + i * 0.05, dur: 1.4, f, gain: 0.1, echo: 0.3 })); },
   impact(type, I, mass, delay) {
     if (!this.ok) return; const t = this.now() + delay; const wn = clamp(mass / 6, 0.15, 1);
+    const rate = lerp(1.15, 0.8, wn);  // heavier rock → lower pitch
     if (type === 'rip') {
-      this.tone({ t, dur: 0.16, f: 520, f1: 120, gain: 0.45, attack: 0.002 });
-      this.tone({ t: t + 0.06, dur: 0.35, f: 300, f1: 80, gain: 0.45, echo: 0.8 });
+      if (!this.play('bloop', { t, gain: 0.9, rate, echo: 0.8 })) {
+        this.tone({ t, dur: 0.16, f: 520, f1: 120, gain: 0.45, attack: 0.002 });
+        this.tone({ t: t + 0.06, dur: 0.35, f: 300, f1: 80, gain: 0.45, echo: 0.8 });
+      }
       this.noise({ t, dur: 0.08, f: 2500, gain: 0.05 });
       for (let i = 0; i < 6; i++) this.tone({ t: t + rand(0.1, 0.6), dur: 0.05, f: rand(600, 1300), f1: rand(900, 1800), gain: 0.03 });
       return;
     }
     if (type === 'ice') {
-      for (let i = 0; i < 10; i++) this.noise({ t: t + rand(0, 0.1), dur: 0.025, type: 'highpass', f: rand(2500, 5000), gain: 0.35, attack: 0.001 });
-      this.tone({ t, dur: 0.5, f: 3200, f1: 420, gain: 0.18, echo: 0.6 });
-      this.tone({ t: t + 0.14, dur: 0.45, f: 2600, f1: 380, gain: 0.1, echo: 0.4 });
-      this.tone({ t: t + 0.30, dur: 0.4, f: 2100, f1: 300, gain: 0.06, echo: 0.3 });
-      this.tone({ t, dur: 1.0, f: 75, f1: 38, gain: 0.55, echo: 0.5 });
+      if (!this.play('crack', { t, gain: 0.9 })) for (let i = 0; i < 10; i++) this.noise({ t: t + rand(0, 0.1), dur: 0.025, type: 'highpass', f: rand(2500, 5000), gain: 0.35, attack: 0.001 });
+      if (!this.play('pew', { t, gain: 0.7, echo: 0.6 })) {
+        this.tone({ t, dur: 0.5, f: 3200, f1: 420, gain: 0.18, echo: 0.6 });
+        this.tone({ t: t + 0.14, dur: 0.45, f: 2600, f1: 380, gain: 0.1, echo: 0.4 });
+        this.tone({ t: t + 0.30, dur: 0.4, f: 2100, f1: 300, gain: 0.06, echo: 0.3 });
+      }
+      if (!this.play('boom', { t, gain: 0.9, echo: 0.5 })) this.tone({ t, dur: 1.0, f: 75, f1: 38, gain: 0.55, echo: 0.5 });
       this.noise({ t: t + 0.02, dur: 0.3, f: 900, gain: 0.2 });
-      for (let i = 0; i < 22; i++) this.noise({ t: t + 0.15 + rand(0, 1.8), dur: 0.05, f: rand(3000, 8000), q: 6, gain: rand(0.03, 0.08) });
+      for (let i = 0; i < 22; i++) { const tt = t + 0.15 + rand(0, 1.8); if (!this.play('tinkle', { t: tt, gain: rand(0.15, 0.35), rate: rand(0.8, 1.4) })) this.noise({ t: tt, dur: 0.05, f: rand(3000, 8000), q: 6, gain: rand(0.03, 0.08) }); }
       return;
     }
-    this.tone({ t, dur: 0.45 + 0.3 * wn, f: 120 - 50 * wn, f1: 35, gain: 0.5 + 0.5 * wn, echo: 0.6 });
-    this.noise({ t, dur: 0.25, type: 'lowpass', f: 900, f1: 200, gain: 0.25 + 0.4 * I, echo: 0.3 });
-    this.noise({ t, dur: 0.55 + 0.5 * I, f: 1400, f1: 700, q: 0.8, gain: 0.3 + 0.25 * I, attack: 0.006, echo: 0.5 });
-    this.noise({ t, dur: 1.3 + 1.0 * I, type: 'highpass', f: 3500, gain: 0.07 + 0.08 * I, attack: 0.05 });
+    if (!this.play('thunk', { t, gain: 0.6 + 0.5 * wn, rate: rate * (type === 'column' ? 0.85 : 1), echo: 0.6 }))
+      this.tone({ t, dur: 0.45 + 0.3 * wn, f: 120 - 50 * wn, f1: 35, gain: 0.5 + 0.5 * wn, echo: 0.6 });
+    if (!this.play('splash', { t, gain: 0.45 + 0.5 * I, rate: lerp(1.1, 0.88, clamp(I, 0, 1)), echo: 0.5 })) {
+      this.noise({ t, dur: 0.25, type: 'lowpass', f: 900, f1: 200, gain: 0.25 + 0.4 * I, echo: 0.3 });
+      this.noise({ t, dur: 0.55 + 0.5 * I, f: 1400, f1: 700, q: 0.8, gain: 0.3 + 0.25 * I, attack: 0.006, echo: 0.5 });
+    }
+    if (!this.play('spray', { t: t + 0.05, gain: 0.25 + 0.35 * I }))
+      this.noise({ t, dur: 1.3 + 1.0 * I, type: 'highpass', f: 3500, gain: 0.07 + 0.08 * I, attack: 0.05 });
     if (type === 'column') { this.tone({ t, dur: 1.2, f: 55, f1: 32, gain: 0.5, echo: 0.6 }); this.noise({ t: t + 0.25, dur: 1.4, f: 600, q: 0.6, gain: 0.25, attack: 0.2 }); }
     if (type === 'crown') this.noise({ t: t + 0.32, dur: 0.35, f: 1800, gain: 0.15 });
     if (type === 'bellyflop') this.noise({ t, dur: 0.12, type: 'highpass', f: 1500, gain: 0.6, attack: 0.001 });
@@ -900,7 +943,7 @@ const Sfx = {
 const S = {
   state: 'idle', t: 0, freeze: 0, timeScale: 1, targetScale: 1, slowT: 0,
   flight: null, simT: 0, replaySim: 0, replayImpacted: false, replayT: 0,
-  camPos: new V3(), camLook: new V3(), tPos: new V3(), tLook: new V3(), camK: 3, fov: 55, tFov: 55, fovPunch: 0,
+  camPos: new V3(), camLook: new V3(), tPos: new V3(), tLook: new V3(), camK: 3, fov: 55, tFov: 55, fovPunch: 0, focusT: 9, focusAmp: 0, blur: 0,
   shake: 0, flash: 0, hand: 0, handOn: true, clipT0: 0, recThrow: false, throws: 0, journal: new Set(), idleT: 0,
 };
 function setState(s) { S.state = s; S.t = 0; }
@@ -988,6 +1031,7 @@ function impact(isReplay) {
   Sfx.setWind(0.25, 420, 1);
   S.shake = (f.type === 'rip' ? 0.06 : 0.2 + 0.45 * I) * (isReplay ? 0.5 : 1);
   S.fovPunch = f.type === 'rip' ? -1.5 : -3 - 4 * I;
+  S.focusT = 0; S.focusAmp = f.type === 'rip' ? 1.2 : 2 + 2 * I;  // phone autofocus hunts after the hit
   S.flash = f.type === 'rip' ? 0.05 : 0.1 + 0.1 * I;
   birdsLiftOff();
   if (isReplay) return;
@@ -1226,10 +1270,21 @@ function stopRec() {
   rec.on = false; S.recThrow = false; rec.mr.stop();
   $('rec').classList.remove('on'); $('rec').textContent = '● Record clip (R)';
 }
+function updateFocus(rdt) {
+  S.focusT += rdt;
+  const f = S.focusT;
+  const b = opts.phone ? S.focusAmp * smooth(0, 0.07, f) * (1 - smooth(0.12, 0.55, f)) : 0;
+  if (Math.abs(b - S.blur) > 0.02 || (b === 0 && S.blur !== 0)) {
+    S.blur = b < 0.05 ? 0 : b;
+    renderer.domElement.style.filter = S.blur ? `blur(${S.blur.toFixed(2)}px)` : '';
+  }
+}
 function composite() {
   if (!rec.on) return;
   const c = rec.canvas;
+  rec.ctx.filter = S.blur ? `blur(${(S.blur * renderer.getPixelRatio()).toFixed(2)}px)` : 'none';
   rec.ctx.drawImage(renderer.domElement, 0, 0, c.width, c.height);
+  rec.ctx.filter = 'none';
   rec.ctx.drawImage(hud, 0, 0, c.width, c.height);
 }
 
@@ -1265,6 +1320,7 @@ function frame(rdt, draw = true) {
   updateCamera(rdt);
   sky.position.copy(camera.position);
   drawHUD(rdt);
+  updateFocus(rdt);
   if (!draw) return;
   renderer.render(scene, camera);
   composite();
@@ -1286,6 +1342,10 @@ addEventListener('keydown', e => {
   else if (e.code === 'KeyH') document.body.classList.toggle('hide-ui');
   else if (e.code === 'KeyV') { $('vertical').checked = opts.vertical = !opts.vertical; layout(); }
   else if (/^Digit[1-5]$/.test(e.code)) setCliff(['quarry', 'lake', 'ice', 'coast', 'fjord'][+e.code.slice(5) - 1]);
+});
+for (const b of document.querySelectorAll('#soundcheck button')) b.addEventListener('click', () => {
+  Sfx.init(); Sfx.resume(); Sfx.setEcho(preset.height);
+  Sfx.impact(b.dataset.snd, 0.75, b.dataset.snd === 'column' ? 6 : ROCK.mass, 0.05);
 });
 $('start').addEventListener('click', () => { Sfx.init(); Sfx.setEcho(preset.height); $('start').remove(); });
 addEventListener('resize', layout);
