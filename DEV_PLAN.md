@@ -61,6 +61,14 @@ Goal: every throw is a satisfying 5–10 s mini-film. Bring in VFX + sound help 
 
 **Gate 2:** blind playtest — testers rate the impact ≥ 4/5 and new clips match or beat Phase 0 engagement.
 
+**Status (Dec 2026):**
+- All eleven items exist in grey-box form in `game/`, with synthesised sound and placeholder VFX. See `game/README.md`.
+- Started before Gate 1 was run.
+- Still needed:
+  - the VFX + sound pass by outside help;
+  - Core Haptics on iOS (the build uses Godot's basic vibration);
+  - tuning splash and perfect-throw rates from real throws.
+
 ---
 
 ## Phase 3 — MVP content & progression · ~8 weeks
@@ -114,5 +122,6 @@ Goal: a complete two-region career loop.
 ## Immediate next steps (this week)
 
 1. Record and post the Phase 0 clip set (`prototype/CLIPS.md`) next to 2–3 real cliff-rock baselines; measure.
-2. Gate 1 playtest of the Phase 1 build in `game/` (see `game/README.md`): 5 testers, 50+ throws each.
+2. Gate 1 playtest of the build in `game/` (see `game/README.md`): 5 testers, 50+ throws each.
 3. Tune the flick (power range, clean-release window, spin gain) from what testers actually do.
+4. Gate 2 blind playtest of the impact moment; line up the VFX artist and sound designer.

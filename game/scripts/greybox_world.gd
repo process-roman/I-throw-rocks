@@ -1,28 +1,82 @@
 extends Node3D
-## Grey-box world: cliff, water, distance buoys, far shore, and the wind cues (flag + grass).
-## The cliff edge is at z = 0, the cliff body behind it (+z), the sea in front (-z), water at y = 0.
+## Grey-box world: cliff, water (or thin ice), distance buoys, far shore, wind cues (flag + grass),
+## target ring, gulls and the splash VFX. The cliff edge is at z = 0, the cliff body behind it (+z),
+## the lake or sea in front (-z), water at y = 0.
+
+const WaterSurface := preload("res://scripts/water_surface.gd")
+const SplashFx := preload("res://scripts/splash_fx.gd")
+const IceSheet := preload("res://scripts/ice_sheet.gd")
+const Birds := preload("res://scripts/birds.gd")
 
 var cliff_height := 35.0
 var flag_pivot: Node3D
 var flag_droop: Node3D
 var flag: MeshInstance3D
 var grass: Array[Node3D] = []
+var water: WaterSurface
+var fx: SplashFx
+var ice: IceSheet
+var birds: Birds
+var target_ring: MeshInstance3D
 var _noise_tex: NoiseTexture2D
 
 
-func build(h: float) -> void:
+func build(cliff: Dictionary) -> void:
 	for c in get_children():
 		c.queue_free()
 	grass.clear()
+	ice = null
+	var h: float = cliff["h"]
 	cliff_height = h
 	_noise_tex = _make_noise()
 	_add_environment(h)
 	_add_cliff(h)
-	_add_water()
+	_add_water(cliff)
+	if cliff["ice"]:
+		ice = IceSheet.new()
+		add_child(ice)
+		ice.build(int(h * 100.0) + 7, _noise_tex)
 	_add_buoys()
 	_add_far_shore()
 	_add_flag(h)
 	_add_grass(h)
+	_add_target_ring()
+	fx = SplashFx.new()
+	add_child(fx)
+	birds = Birds.new()
+	add_child(birds)
+
+
+## Surface height under xz: the ice top where there is ice, else the water.
+func surface_y(xz: Vector2) -> float:
+	if ice != null and not ice.is_open(xz):
+		return IceSheet.TOP
+	return 0.0
+
+
+func set_target(pos: Vector3, radius: float) -> void:
+	target_ring.position = Vector3(pos.x, surface_y(Vector2(pos.x, pos.z)) + 0.06, pos.z)
+	target_ring.scale = Vector3(radius, 1.0, radius)
+	target_ring.visible = true
+
+
+func _add_target_ring() -> void:
+	target_ring = MeshInstance3D.new()
+	var t := TorusMesh.new()
+	t.inner_radius = 0.9
+	t.outer_radius = 1.0
+	t.rings = 48
+	t.ring_segments = 6
+	target_ring.mesh = t
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.62, 0.15)
+	m.emission_enabled = true
+	m.emission = Color(1.0, 0.5, 0.1)
+	m.emission_energy_multiplier = 0.6
+	target_ring.material_override = m
+	target_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	target_ring.visible = false
+	add_child(target_ring)
 
 
 func _make_noise() -> NoiseTexture2D:
@@ -99,15 +153,25 @@ func _add_cliff(h: float) -> void:
 			_box(Vector3(60.0, h * 1.1 + 10.0, 1500.0), Vector3(sx * (w * 0.5 + 70.0 + h * 0.4), (h * 1.1 + 10.0) * 0.5 - 10.0, -650.0), _mat(Color(0.47, 0.44, 0.41), 0.95, true, 0.03))
 
 
-func _add_water() -> void:
-	var mi := MeshInstance3D.new()
-	var p := PlaneMesh.new()
-	p.size = Vector2(4000.0, 4000.0)
-	mi.mesh = p
-	var m := _mat(Color(0.14, 0.38, 0.47), 0.12, true, 0.05)
-	m.metallic = 0.15
-	mi.material_override = m
-	add_child(mi)
+func _add_water(cliff: Dictionary) -> void:
+	water = WaterSurface.new()
+	var clear: bool = cliff["clear"]
+	if cliff["ice"]:
+		water.setup(0.0, 0.0, Color(0.02, 0.07, 0.10), Color(0.04, 0.12, 0.16))
+	elif clear:
+		water.setup(0.85, cliff["chop"], Color(0.05, 0.22, 0.24), Color(0.16, 0.42, 0.40))
+	else:
+		water.setup(0.0, cliff["chop"], Color(0.04, 0.20, 0.28), Color(0.10, 0.36, 0.42))
+	add_child(water)
+	if clear:
+		# a sandy bottom you can see through clear water, where sunk rocks stay
+		var bed := MeshInstance3D.new()
+		var p := PlaneMesh.new()
+		p.size = Vector2(4000.0, 4000.0)
+		bed.mesh = p
+		bed.position = Vector3(0.0, -Cliffs.BOTTOM_DEPTH, 0.0)
+		bed.material_override = _mat(Color(0.55, 0.5, 0.38), 1.0, true, 0.12)
+		add_child(bed)
 
 
 func _add_buoys() -> void:
@@ -130,7 +194,11 @@ func _add_buoys() -> void:
 		lbl.outline_size = 12
 		lbl.pixel_size = 0.006 + float(d) * 0.0005
 		lbl.position = Vector3(8.0, 1.6 + float(d) * 0.01, -float(d))
-		lbl.visibility_range_begin = 14.0  # hide when the impact camera sits right on top of it
+		# fade out up close, so a label next to the camera never fills the screen
+		lbl.visibility_range_begin = 24.0
+		lbl.visibility_range_begin_margin = 6.0
+		lbl.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		lbl.visible = cliff_height >= 5.0  # from a low ledge they all stack up on the horizon
 		add_child(lbl)
 
 
@@ -211,51 +279,3 @@ func update_wind_cues(w: WindModel, t: float) -> void:
 			continue
 		var amt := strength * 0.7 + sin(t * 5.0 + float(i) * 1.7) * 0.12 * strength
 		g.basis = Basis(Vector3.UP.cross(d).normalized(), amt)
-
-
-## Grey-box impact placeholder: an expanding ring and a burst of white cubes.
-func splash(pos: Vector3, strength: float) -> void:
-	var ring := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.92
-	tm.outer_radius = 1.0
-	ring.mesh = tm
-	var rm := StandardMaterial3D.new()
-	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rm.albedo_color = Color(1, 1, 1, 0.8)
-	ring.material_override = rm
-	ring.position = Vector3(pos.x, 0.05, pos.z)
-	ring.scale = Vector3(0.3, 0.05, 0.3)
-	add_child(ring)
-	var tw := ring.create_tween().set_parallel(true)
-	tw.tween_property(ring, "scale", Vector3(5.0 + 4.0 * strength, 0.05, 5.0 + 4.0 * strength), 2.2)
-	tw.tween_property(rm, "albedo_color:a", 0.0, 2.2)
-	tw.chain().tween_callback(ring.queue_free)
-
-	var p := CPUParticles3D.new()
-	p.one_shot = true
-	p.amount = int(40 + 90 * strength)
-	p.lifetime = 1.8
-	p.explosiveness = 0.95
-	p.direction = Vector3.UP
-	p.spread = 20.0
-	p.initial_velocity_min = 2.0 + 3.0 * strength
-	p.initial_velocity_max = 4.0 + 9.0 * strength
-	p.gravity = Vector3(0.0, -9.8, 0.0)
-	p.scale_amount_min = 0.6
-	p.scale_amount_max = 1.5
-	var bm := SphereMesh.new()
-	bm.radial_segments = 6
-	bm.rings = 3
-	bm.radius = 0.07
-	bm.height = 0.14
-	var wm := StandardMaterial3D.new()
-	wm.albedo_color = Color(0.95, 0.98, 1.0)
-	wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bm.material = wm
-	p.mesh = bm
-	p.position = Vector3(pos.x, 0.1, pos.z)
-	add_child(p)
-	p.emitting = true
-	get_tree().create_timer(2.5).timeout.connect(p.queue_free)

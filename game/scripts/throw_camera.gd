@@ -1,6 +1,6 @@
 extends Camera3D
-## Smoothly chases a target position and look-at point. Uses unscaled time, so slow motion
-## doesn't make the camera lag behind.
+## Smoothly chases a target position and look-at point, with impact shake. Uses unscaled time, so
+## slow motion doesn't make the camera lag behind.
 
 var target_pos := Vector3.ZERO
 var target_look := Vector3(0.0, 0.0, -1.0)
@@ -8,6 +8,8 @@ var stiffness := 6.0
 var target_fov := 60.0
 var _look := Vector3(0.0, 0.0, -1.0)
 var _snapped := false
+var _shake := 0.0
+var _shake_t := 0.0
 
 
 func _ready() -> void:
@@ -34,6 +36,11 @@ func snap() -> void:
 	_aim()
 
 
+## 0..1. Decays on its own.
+func shake(amount: float) -> void:
+	_shake = maxf(_shake, amount)
+
+
 func _process(delta: float) -> void:
 	var dt := delta / maxf(Engine.time_scale, 0.01)
 	var a := 1.0 - exp(-stiffness * dt)
@@ -41,6 +48,10 @@ func _process(delta: float) -> void:
 	_look = _look.lerp(target_look, a)
 	fov = lerpf(fov, target_fov, 1.0 - exp(-4.0 * dt))
 	_aim()
+	_shake_t += dt
+	_shake *= exp(-dt * 4.5)
+	h_offset = (sin(_shake_t * 47.0) + sin(_shake_t * 31.0 + 1.3) * 0.5) * _shake * 0.12
+	v_offset = (sin(_shake_t * 53.0 + 0.7) + sin(_shake_t * 23.0) * 0.5) * _shake * 0.12
 
 
 func _aim() -> void:
