@@ -1,0 +1,51 @@
+extends Camera3D
+## Smoothly chases a target position and look-at point. Uses unscaled time, so slow motion
+## doesn't make the camera lag behind.
+
+var target_pos := Vector3.ZERO
+var target_look := Vector3(0.0, 0.0, -1.0)
+var stiffness := 6.0
+var target_fov := 60.0
+var _look := Vector3(0.0, 0.0, -1.0)
+var _snapped := false
+
+
+func _ready() -> void:
+	near = 0.05
+	far = 6000.0
+	fov = 60.0
+	make_current()
+
+
+func set_target(pos: Vector3, look: Vector3, k: float = 6.0, fov_deg: float = 60.0) -> void:
+	target_pos = pos
+	target_look = look
+	stiffness = k
+	target_fov = fov_deg
+	if not _snapped:
+		snap()
+
+
+func snap() -> void:
+	_snapped = true
+	global_position = target_pos
+	_look = target_look
+	fov = target_fov
+	_aim()
+
+
+func _process(delta: float) -> void:
+	var dt := delta / maxf(Engine.time_scale, 0.01)
+	var a := 1.0 - exp(-stiffness * dt)
+	global_position = global_position.lerp(target_pos, a)
+	_look = _look.lerp(target_look, a)
+	fov = lerpf(fov, target_fov, 1.0 - exp(-4.0 * dt))
+	_aim()
+
+
+func _aim() -> void:
+	var d := _look - global_position
+	if d.length_squared() < 0.000001:
+		return
+	var up := Vector3.UP if absf(d.normalized().y) < 0.995 else Vector3(0.0, 0.0, -1.0)
+	look_at(_look, up)

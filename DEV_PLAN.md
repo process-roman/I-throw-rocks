@@ -4,7 +4,7 @@ Step-by-step build plan derived from `Cliff Rocks — Game Concept Blueprint.md`
 Each phase ends with a **gate**: don't start the next phase until it passes.
 
 Assumptions (change these if the open questions resolve differently):
-- **Engine:** Unity (LTS), URP, C#. Godot is the fallback.
+- **Engine:** Godot 4 (GDScript, Mobile renderer). Decided at the start of Phase 1.
 - **Platform:** iOS first, Android right after MVP.
 - **Team:** solo dev on a fixed weekly time box; VFX + sound help hired for Phase 2.
 - Estimates are in **focused weeks** at roughly 8–10 h/week.
@@ -15,7 +15,7 @@ Assumptions (change these if the open questions resolve differently):
 
 Goal: prove that *game* clips get a reaction close to *real* cliff-rock clips.
 
-1. **Throwaway prototype scene** (Unity, no architecture): one cliff, flat water plane, one rock, scripted throw.
+1. **Throwaway prototype scene** (a Three.js browser page in `prototype/`, no architecture): one cliff, flat water plane, one rock, scripted throw.
 2. **Fake the impact** with stock/cheap assets: splash particles, hit-stop, screen shake, layered thunk + splash + echo, phone-camera frame (REC dot, sway).
 3. **Record 5–8 vertical clips** (6–10 s each): different heights, a Rip, a big Crown, an ice smash, one with a "friend" reaction.
 4. **Post them** (TikTok / Reels / Shorts) next to 2–3 real-clip baselines.
@@ -29,12 +29,12 @@ Goal: prove that *game* clips get a reaction close to *real* cliff-rock clips.
 
 Goal: the flick feels good with grey boxes.
 
-1. **Project setup:** Unity project, Git LFS for art/audio, folder structure (`Scripts/`, `Art/`, `Audio/`, `Scenes/`), `.gitignore` for Unity.
+1. **Project setup:** Godot project in `game/`, folders `scripts/`, `scenes/`, `tests/` (`art/`, `audio/` later), `.gitignore` for Godot. Git LFS once real art/audio arrives.
 2. **Input:** one-thumb flick gesture — swipe speed → power, direction → aim, curve → spin. Left-handed mode flag.
 3. **Throw sequence states:** Pick rock → Lean/peek → Wind-up → Release → Flight → Impact → Reaction → Reset.
-4. **Rock flight physics:** Rigidbody + custom drag, wind force, Magnus spin-curve. Seedable RNG (needed later for Daily Cliff).
+4. **Rock flight physics:** precomputed deterministic flight with custom drag, wind force, Magnus spin-curve. Seedable RNG (needed later for Daily Cliff).
 5. **Clean release:** detect release near peak swipe speed → flash, click, power bonus.
-6. **Cameras:** cliff-top view, peek-over-edge vertigo cam, follow cam during fall (Cinemachine).
+6. **Cameras:** cliff-top view, peek-over-edge vertigo cam, follow cam during fall.
 7. **Wind + spit:** per-throw wind (direction/strength), visual cues (flags, grass), spit projectile that drifts with wind.
 8. **Assist arc** (optional toggle) and short trajectory preview.
 9. **Debug overlay:** wind values, release speed, entry angle, fall time.
@@ -52,7 +52,7 @@ Goal: every throw is a satisfying 5–10 s mini-film. Bring in VFX + sound help 
 3. **Skipping:** rule-based bounce (shallow angle + speed → bounce with energy loss).
 4. **Ice (thin ice for MVP):** pre-broken meshes, crack decals spreading along a graph, punch-through.
 5. **Juice pass:** 2–3 frame hit-stop, screen shake + haptic scaled to weight, ambient duck in last 0.5 s, delayed cliff echo, ripple rings, birds lifting off.
-6. **Audio:** layered randomised impact (thunk + body + spray tail + echo), pitch/depth by weight & height; ice crack/"pew"/boom. FMOD or Unity audio mixer.
+6. **Audio:** layered randomised impact (thunk + body + spray tail + echo), pitch/depth by weight & height; ice crack/"pew"/boom. Godot audio buses (FMOD if they're outgrown).
 7. **Haptics:** release tick, impact hit, ice crackle (Core Haptics on iOS via plugin).
 8. **Reaction beat:** friend reaction (text bubble + grunt placeholder), score count-up ticks, free-fall readout ("4.2 s of free fall").
 9. **Perfect throw:** clean release + near-vertical entry + target zone → golden ripple, unique sound, bonus. Tune to ~1 in 20 throws.
@@ -67,7 +67,7 @@ Goal: every throw is a satisfying 5–10 s mini-film. Bring in VFX + sound help 
 
 Goal: a complete two-region career loop.
 
-1. **Data model:** ScriptableObjects for Cliffs, Rocks, Goals, Upgrades, Regions.
+1. **Data model:** Godot Resources for Cliffs, Rocks, Goals, Upgrades, Regions.
 2. **Save system:** local JSON save (stars, pebbles, upgrades, unlocked rocks, records, splash journal). Never lose progress.
 3. **Goal system:** 3 star goals per cliff — distance, target, splash height, clean entry, skipping, ice, streak. Completed goals stay completed.
 4. **Rocks (6):** River stone, Granite cobble, Basalt boulder, Sandstone, + 2 more; three-rocks-at-your-feet picking with rare glint.
@@ -85,7 +85,7 @@ Goal: a complete two-region career loop.
 ## Phase 4 — Sharing, monetization, polish · ~4 weeks
 
 1. **Replay studio (basic):** list saved throws, choose angle, slow-mo, vertical export with watermark (platform screen recording / native plugin).
-2. **Monetization:** Supporter pack ($3.99: no ads, bonus rock, extra ambiences) via Unity IAP; rewarded ads (double pebbles, reveal rare rock). No forced ads.
+2. **Monetization:** Supporter pack ($3.99: no ads, bonus rock, extra ambiences) via StoreKit / Google Play Billing plugins; rewarded ads (double pebbles, reveal rare rock). No forced ads.
 3. **Analytics:** throws/session, sessions/day, goal completion funnel, D1/D7 retention, export count.
 4. **Performance:** 60 fps on a 3-year-old iPhone; particle budgets, LODs, battery check.
 5. **Accessibility & settings polish,** onboarding (first throw in under 10 s, no text walls).
@@ -105,7 +105,7 @@ Goal: a complete two-region career loop.
 
 ## Decisions needed before Phase 1
 
-- [ ] Engine: Unity or Godot?
+- [x] Engine: Godot 4
 - [ ] iOS first, or both platforms together?
 - [ ] Budget for VFX artist + sound designer in Phase 2?
 - [ ] Weekly hours alongside the fog-map game?
@@ -113,7 +113,6 @@ Goal: a complete two-region career loop.
 
 ## Immediate next steps (this week)
 
-1. Answer the engine question (default: Unity LTS).
-2. Install Unity Hub + LTS editor, create the Phase 0 throwaway project.
-3. Collect 2–3 real cliff-rock clips as engagement baselines.
-4. Build the scripted-throw scene and record the first clip.
+1. Record and post the Phase 0 clip set (`prototype/CLIPS.md`) next to 2–3 real cliff-rock baselines; measure.
+2. Gate 1 playtest of the Phase 1 build in `game/` (see `game/README.md`): 5 testers, 50+ throws each.
+3. Tune the flick (power range, clean-release window, spin gain) from what testers actually do.
