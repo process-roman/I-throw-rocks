@@ -4,6 +4,7 @@ This build has three parts, all in grey boxes and synthesised sound:
 - **Phase 1:** the core throw.
 - **Phase 2:** the impact moment.
 - **Phase 3:** a two-region career, with stars, pebbles, upgrades, unlocks and a save.
+- **Phase 4:** the replay studio with video export, the Supporter pack and rewarded ads (mocked), play stats, a performance governor, settings and onboarding. See `STORE.md` for store prep.
 
 It exists to answer three questions:
 - **Gate 1:** does the flick feel good, and do people chase the clean release?
@@ -18,7 +19,7 @@ It exists to answer three questions:
 The window opens at phone shape (405×720, portrait). On a phone, use **Project → Export** with the Android
 or iOS preset. Touch works because the game reads touch as mouse input.
 
-The first start synthesises all the sounds, which takes a moment; later starts load them from `user://sfx_cache_v1`.
+The placeholder sounds are synthesised by `scripts/sfx.gd` and baked into `audio/baked/`. After changing a sound, re-run `godot --headless --path game --script res://tools/bake_sfx.gd`.
 
 ## The career
 
@@ -77,6 +78,7 @@ On a skipping ledge one of them is always a river stone.
 | Sandstone | 8 ★ | **shatters on ice**: two pieces fly on and hit it again |
 | Pumice | 13 ★ | **floats**: goes under, pops back up and bobs |
 | Obsidian | 18 ★ | rare, glints at your feet; **sleek**: allows twice the Rip angle and wobble |
+| Moonstone | Supporter pack | glows; skips well (a thank-you, not an edge) |
 
 **The relaxing safety net:** there are no fail screens. After 10 throws on a cliff with no new star,
 Kai gives a tip for the next open goal, and a **Show the arc** button turns on the assist arc.
@@ -84,14 +86,53 @@ Kai gives a tip for the next open goal, and a **Show the arc** button turns on t
 **The journal** (Menu → Journal) holds the splash types you've seen and how often, your records, and the rocks.
 
 **Settings** (Menu → Settings):
-- haptics, left-handed, assist arc, debug overlay;
+- haptics, left-handed, assist arc; sound, seeing and graphics options (see Phase 4 below); debug overlay;
 - **Test cliffs**: adds the Phase 1–2 sandbox to the map;
-- **Reset progress**: tap twice; settings stay.
+- **Reset progress**: tap twice; settings, kept clips and the Supporter pack stay.
 
 **The save:**
 - It's local JSON at `user://save.json`, written after every throw, purchase and setting change.
 - Each write goes to a temp file first, and the previous save is kept as `save.json.bak`. A torn write falls back to the backup.
-- The save holds stars, pebbles, upgrades, the journal, records, settings, where you were standing, and the rocks resting on each cliff's bottom.
+- The save holds stars, pebbles, upgrades, the journal, records, settings, where you were standing, the rocks resting on each cliff's bottom, saved clips, the Supporter flag and which tips you've seen. Numbers are written at full precision so clips replay exactly.
+
+## Sharing, monetization and polish (Phase 4)
+
+**The replay studio** (Menu → Studio):
+- Every landed throw is saved as a clip. The last 5 are kept automatically, and **Keep clip** (bottom right after a throw) holds one for good, up to 20.
+- A clip stores only the release (point, velocity, spin, rock, wind seed) and how it landed. The flight is deterministic, so the studio simulates it again.
+- **▶ Play** rebuilds the clip's cliff (fresh ice, the pallet) and loops the replay. There are three angles (water, side, cliff top) and three speeds (slow-mo, super slow, real time). The watermark is **CLIFF ROCKS** plus the clip's title. Tap the screen to change the angle; Escape closes the studio.
+- **Export video** (desktop) replays the clip once with the controls hidden and writes a 30 fps Motion-JPEG `.avi` to `user://clips/`, then offers **Show file**.
+  - On Windows that is `%APPDATA%\Godot\app_userdata\Cliff Rocks\clips`.
+  - The video is as big as the window, up to 1080 px wide.
+- **Clean view** hides the controls so a phone's own screen recorder gets a clean shot. A native MP4 plus share-sheet export on phones is still to do (see `STORE.md`).
+- The **phone-camera frame** setting adds corner brackets and a blinking REC counter to throws and replays.
+
+**The Supporter pack and rewarded ads** (`scripts/store.gd`, a mock for now):
+- **The Supporter pack** costs $3.99, under Settings → Supporter pack. It removes ads and adds the **Moonstone** (a pale skipping stone that glows, no better than a river stone) and the **dawn** and **rain** ambiences. A reset keeps it.
+- **Rewarded ads** are offered, never forced, at most once every 5 minutes:
+  - **▶ Ad: double pebbles** after a throw that paid 15 or more;
+  - **▶ Ad: find a rare rock** every 8th throw, which swaps the middle rock at your feet for an obsidian.
+- Supporters get the same rewards without the ad.
+- The mock shows a "TEST AD" screen with a 5 s countdown (skip = no reward) and a "TEST PURCHASE" confirm. The real StoreKit, Play Billing and ad-network backends plug in behind the same signals.
+
+**Settings and accessibility:**
+- Effects and ambience volume, bigger text (+15%), screen shake on/off, and the phone-camera frame.
+- **Graphics:** Auto, High or Battery saver.
+- The ambience choice (lake, dawn, rain).
+- **Share anonymous play stats:** off by default, and it uploads nothing yet.
+- Play stats: sessions, throws per session, next-day and next-week return, time to the first throw, throws per star, clips exported.
+
+**Onboarding:**
+- On a fresh save, a ghost hand taps the middle rock, then shows the drag-down-and-flick until the first throw.
+- After that, Kai gives one-time tips: the goals after the first throw, the map when something unlocks, upgrades once you can afford one.
+- The rule is "first throw in under 10 s, no text walls". `first_throw_secs` in the play stats measures it.
+
+**Performance** (`scripts/perf_governor.gd`):
+- **Auto** starts on High. If the frame rate stays under 45 fps for two 3-second windows, it drops to Low for the session.
+- **Low** means 75% 3D resolution, no MSAA, no sun shadows, half the splash particles and half the trees.
+- Splash particles are capped at 1,500 alive at once.
+- The sounds are baked to `audio/baked/*.res` (`tools/bake_sfx.gd`), so a phone's first launch doesn't synthesise them.
+- The real check, 60 fps on a 3-year-old iPhone, needs a device.
 
 ## Test cliffs (sandbox)
 
@@ -184,10 +225,10 @@ On low cliffs only a gentle lob comes in steep enough.
 - **VFX:** splashes are particles plus two animated "water sheet" meshes. A VFX artist should redo the look; the shapes, sizes and timings are what's being tested.
 - **Art:** the regions are boxes, cones and colours: the quarry walls, pine shores, snow, sky and water palettes. The hero-cliff art pass is still to come.
 - **The friend:** text plus a synthesised grunt. Voice vs. text is still an open question in the blueprint.
+- **Store, ads and stats:** mocks and local-only. Real StoreKit, Play Billing, an ad network and a stats backend are decisions listed in `STORE.md`.
 - **Not built yet:**
-  - onboarding (Phase 4);
-  - video export (Phase 4);
-  - a separate replay of the ice breaking (the replay shows the rock going into the existing hole).
+  - phone video export (MP4 + share sheet);
+  - a separate replay of the ice breaking in the in-game replay (the studio does rebuild the ice and break it again).
 
 ## Content
 
@@ -227,8 +268,8 @@ how far it slides on ice, and which powers land a cobble in the ring and at what
 | `scripts/goal_check.gd` | whether a throw meets a goal, and goal progress text |
 | `scripts/save_game.gd` | the JSON save with temp file and backup |
 | `scripts/content.gd`, `scripts/data/*.gd` | loads `content/index.tres`; the resource classes |
-| `scripts/menus.gd` | map, journal, upgrades, settings |
-| `scripts/hud.gd` | cliff-top HUD: place, stars, goals, pebbles, toasts, the friend's bubble |
+| `scripts/menus.gd` | map, journal, upgrades, studio, settings |
+| `scripts/hud.gd` | cliff-top HUD: place, stars, goals, pebbles, toasts, the friend's bubble, Keep clip and ad offers, the camera frame, the onboarding ghost hand |
 | `scripts/flick_analyzer.gd` | turns a touch stroke into power, aim, spin and clean release |
 | `scripts/rock_flight.gd` | deterministic flight: drag, wind, spin curve, skips |
 | `scripts/splash_classifier.gd` | names the splash |
@@ -242,6 +283,11 @@ how far it slides on ice, and which powers land a cobble in the ring and at what
 | `scripts/cliffs.gd` | the sandbox test cliffs |
 | `scripts/wind_model.gd`, `scripts/rock_types.gd` | seeded wind; rock stats as dictionaries (built from `content/rocks`) |
 | `scripts/throw_camera.gd`, `trajectory_preview.gd` | camera + shake, dotted arcs |
+| `scripts/clips.gd`, `scripts/studio.gd`, `scripts/avi_writer.gd` | saved throws; the replay studio and its controls; the MJPEG .avi writer |
+| `scripts/store.gd` | Supporter pack and rewarded ads (mock backend) |
+| `scripts/analytics.gd` | local play stats: sessions, retention days, funnel, exports |
+| `scripts/perf_governor.gd` | Auto/High/Low graphics levels |
+| `tools/bake_sfx.gd`, `tools/tune.gd` | bake the sounds; check goals are reachable |
 
 Tuning constants sit at the top of each file. The main ones:
 - `main.gd`: speeds, hit-stop, replay timing, target size.
@@ -262,7 +308,7 @@ godot --headless --path game --import
 godot --headless --path game --fixed-fps 60 --script res://tests/run_tests.gd
 ```
 
-The suite has 134 checks. The tests use their own save file (`user://test_save.json`), never yours.
+The suite has 176 checks. The tests use their own save and stats files (`user://test_save.json`, `user://test_analytics.json`), never yours.
 - flight physics, skipping, flick analysis, wind;
 - splash classification, score and the perfect-throw rule, friend lines;
 - the ice sheet;
@@ -270,7 +316,9 @@ The suite has 134 checks. The tests use their own save file (`user://test_save.j
 - the save: round trip, corrupt-file fallback to the backup, older saves gaining new keys;
 - the career: goals, streaks, ice windows, the pallet, unlocks, pebbles, upgrades, the safety net, reset;
 - a full scripted game loop that throws once from every test cliff;
+- clips (auto-keep, keep cap, delete), the .avi file layout, the store mock (ad cooldown, Supporter unlocks, reset keeps it), play stats (first-throw time, D1, funnel), the performance governor;
 - a career run: Diving Rock's first star saved to disk, the pallet sinking, sandstone on ice, the lake shattering, every menu tab.
+- in that run: the onboarding hand, the first throw saved as a clip, the studio replaying it to the same landing spot and looping, rewarded pebbles and the rare rock, low and high quality.
 
 The exit code is non-zero on failure. (A "Parse JSON failed" line in the log comes from the corrupt-save test.)
 
@@ -285,11 +333,14 @@ godot --path game --script res://tests/capture.gd --write-movie "$PWD\clips\fram
 ```
 
 Arguments after `--`:
-1. A career cliff id (the file names in `content/cliffs`), a test-cliff index (0–5), or `menu:Map`, `menu:Journal`, `menu:Upgrades` or `menu:Settings`.
+1. A career cliff id (the file names in `content/cliffs`), a test-cliff index (0–5), or `menu:Map`, `menu:Journal`, `menu:Upgrades`, `menu:Studio` or `menu:Settings`.
 2. The rock id.
 3. Optional aim (-1..1).
 4. Optional power (0..1).
-5. Optional `onpallet`: on High Shelf, moves the pallet under the throw to film the finale.
+5. Optional mode:
+   - `onpallet`: on High Shelf, moves the pallet under the throw to film the finale;
+   - `studio`: once the throw lands, opens it in the studio and exports a video (it prints the path; run it without `--write-movie` for a real-time export);
+   - `fresh`: a brand-new save, to film the first-launch ghost hand.
 
 Captures use their own save with some made-up progress. `clips/` is git-ignored.
 

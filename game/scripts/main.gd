@@ -8,9 +8,11 @@ const World := preload("res://scripts/greybox_world.gd")
 const ThrowCamera := preload("res://scripts/throw_camera.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Menus := preload("res://scripts/menus.gd")
+const Studio := preload("res://scripts/studio.gd")
 const Preview := preload("res://scripts/trajectory_preview.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const IceSheet := preload("res://scripts/ice_sheet.gd")
+const SplashFxScript := preload("res://scripts/splash_fx.gd")
 
 enum State { PICK, AIM, LEAN, WINDUP, FLIGHT, IMPACT, REPLAY }
 const STATE_NAMES: Array[String] = ["PICK", "AIM", "LEAN", "WINDUP", "FLIGHT", "IMPACT", "REPLAY"]
@@ -72,6 +74,18 @@ var assist_arc := false
 var show_debug := false
 var haptics := true
 var menus: Menus
+var studio: Studio
+var store: Store
+var analytics: Analytics
+var perf: PerfGovernor
+var replay_speed := REPLAY_SPEED
+var clip := {}                 # this throw as a replayable clip (see Clips)
+var in_studio := false
+var studio_clip := {}
+var exporting := false
+var double_offered := false    # the rewarded "double pebbles" offer was shown for this throw
+var wind_strength := 0.0
+var session_throws := 0
 
 var state: State = State.PICK
 var state_t := 0.0             # unscaled seconds in the current state
@@ -162,6 +176,8 @@ func _ready() -> void:
 	hud.cliff_pressed.connect(_next_cliff)
 	hud.next_pressed.connect(_new_round)
 	hud.offer_pressed.connect(_set_assist.bind(true))
+	hud.keep_pressed.connect(_keep_clip)
+	hud.reward_pressed.connect(_on_reward_pressed)
 	career = Career.new()
 	menus = Menus.new()
 	add_child(menus)
@@ -177,7 +193,34 @@ func _ready() -> void:
 	menus.reset_done.connect(func() -> void:
 		remembered.clear()
 		go_to_cliff(career.current_cliff_id()))
-	for key in ["haptics", "left_handed", "assist", "debug", "sandbox"]:
+	analytics = Analytics.new()
+	add_child(analytics)
+	analytics.start_session(career)
+	store = Store.new()
+	add_child(store)
+	store.setup(career)
+	store.purchased.connect(_on_purchased)
+	store.reward_granted.connect(_on_reward)
+	studio = Studio.new()
+	add_child(studio)
+	studio.closed.connect(_close_studio)
+	studio.angle_pressed.connect(func() -> void:
+		replay_angle = (replay_angle + 1) % REPLAY_ANGLES.size()
+		_restart_replay())
+	studio.speed_changed.connect(func(s: float) -> void:
+		replay_speed = s
+		_restart_replay())
+	studio.export_pressed.connect(_export_clip)
+	menus.store = store
+	menus.analytics = analytics
+	menus.play_clip.connect(func(i: int) -> void:
+		menus.close()
+		play_clip(i))
+	perf = PerfGovernor.new()
+	add_child(perf)
+	perf.level_changed.connect(_apply_quality)
+	for key in ["haptics", "left_handed", "assist", "debug", "sandbox", "big_text", "shake", "sfx_volume",
+			"ambience_volume", "camera_frame", "quality", "ambience"]:
 		_apply_setting(key, career.setting(key))
 	go_to_cliff(career.current_cliff_id())
 
@@ -208,6 +251,10 @@ func _style_rock(m: MeshInstance3D, key: String) -> void:
 	mat.albedo_color = r["color"]
 	mat.roughness = 0.12 if r.get("glint", false) else 0.9   # obsidian is glassy
 	mat.emission_enabled = false
+	if r.get("glow", false):
+		mat.emission_enabled = true
+		mat.emission = Color(0.6, 0.85, 1.0)
+		mat.emission_energy_multiplier = 0.9
 
 
 ## A sandbox test cliff (Cliffs.LIST): no goals, no pebbles, a random target ring every throw.
@@ -292,6 +339,23 @@ func _apply_setting(key: String, value: Variant) -> void:
 		"sandbox":
 			if not value and not career_mode:
 				go_to_cliff(career.current_cliff_id())
+		"big_text":
+			get_tree().root.content_scale_factor = 1.15 if value else 1.0
+		"shake":
+			cam.shake_scale = 1.0 if value else 0.0
+		"sfx_volume":
+			sfx.set_volume("Sfx", float(value))
+		"ambience_volume":
+			sfx.set_volume("Ambient", float(value))
+		"camera_frame":
+			hud.set_camera_frame(bool(value))
+			studio.phone_frame = bool(value)
+		"quality":
+			perf.set_mode(String(value))
+		"ambience":
+			sfx.set_ambience(String(value) if store.owns_supporter() or value == "lake" else "lake")
+		"share_stats":
+			analytics.share = bool(value)
 
 
 func _set_assist(on: bool) -> void:
@@ -317,7 +381,8 @@ func _new_round() -> void:
 	throw_seed = rng.randi()
 	var r := RandomNumberGenerator.new()
 	r.seed = throw_seed
-	wind = WindModel.make_random(r, BASE_WIND * (1.0 + cliff_height / 150.0) * float(cliff["wind"]), cliff_height)
+	wind_strength = BASE_WIND * (1.0 + cliff_height / 150.0) * float(cliff["wind"])
+	wind = WindModel.make_random(r, wind_strength, cliff_height)
 	for f in feet:
 		(f["node"] as Node).queue_free()
 	feet.clear()
@@ -350,8 +415,16 @@ func _new_round() -> void:
 	sfx.set_wind(0.0)
 	sliding = false
 	result = {}
+	clip = {}
+	double_offered = false
+	hud.set_keep_visible(false)
+	hud.clear_reward()
 	_time_scale(1.0)
 	_set_state(State.PICK)
+	_onboard_pick()
+	# now and then, a rewarded ad can turn up a rare rock at your feet
+	if career_mode and session_throws > 0 and session_throws % 8 == 0 and store.can_reward():
+		hud.offer_reward(store.reward_label("rare"))
 
 
 ## Three rocks at your feet, weighted by rarity, different types where possible. Career: only unlocked
@@ -405,6 +478,11 @@ func _set_state(s: State) -> void:
 	state_t = 0.0
 	hud.set_hint(HINTS[s])
 	hud.set_next_visible(s == State.IMPACT or s == State.REPLAY)
+	hud.set_recording(s == State.FLIGHT or s == State.IMPACT or s == State.REPLAY)
+	if s == State.AIM:
+		_onboard_aim()
+	if s == State.FLIGHT:
+		hud.clear_reward()
 	_update_preview()
 
 
@@ -421,6 +499,9 @@ func _apply_time_scale(s: float) -> void:
 # ---------------------------------------------------------------- input
 
 func _unhandled_input(event: InputEvent) -> void:
+	if in_studio:
+		_studio_input(event)
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			_press(event.position)
@@ -568,7 +649,9 @@ func _throw(r: Dictionary) -> void:
 	var wobble := rng.randf_range(-1.0, 1.0) * Career.BASE_WOBBLE_DEG * pow(float(r["power"]), 3.0) * career.grip_factor()
 	var aim_deg: float = float(r["aim"]) * MAX_AIM_DEG + wobble
 	var spin: float = r["spin"]
-	flight = RockFlight.simulate(_release_point(), _throw_dir(aim_deg) * speed, rock, wind, spin, 0.0, 40.0, not bool(cliff["ice"]))
+	var p0 := _release_point()
+	var v0 := _throw_dir(aim_deg) * speed
+	flight = RockFlight.simulate(p0, v0, rock, wind, spin, 0.0, 40.0, not bool(cliff["ice"]))
 	flight_t = 0.0
 	skip_index = 0
 	throws += 1
@@ -576,6 +659,11 @@ func _throw(r: Dictionary) -> void:
 	last["speed"] = speed
 	last["aim_deg"] = aim_deg
 	last["rock"] = rock_key
+	last["p0"] = p0
+	last["v0"] = v0
+	session_throws += 1
+	hud.ghost_off()
+	analytics.on_release(career_mode, cliff["name"])
 	hand_rock.visible = false
 	_style_rock(flying_rock, rock_key)
 	flying_rock.global_position = flight.points[0]
@@ -670,12 +758,19 @@ func _step_impact(delta: float, raw: float) -> void:
 func _report() -> void:
 	reported = true
 	career.record(result)
+	_make_clip()
+	hud.set_keep_visible(true)
 	if not career_mode:
 		career.save()
 		return
 	events = career.on_throw(result)
+	analytics.on_throw(cliff_def.id, result, events, career)
 	var gained: int = events["pebbles"]
 	hud.set_pebbles(career.pebbles(), gained)
+	if gained >= 15 and store.can_reward() and not double_offered:
+		double_offered = true
+		hud.offer_reward(store.reward_label("double"))
+	_onboard_after_throw()
 	var stars := career.stars_of(cliff_def.id)
 	for i: int in events["goals"]:
 		hud.toast("★  %s" % cliff_def.goals[i].text)
@@ -870,7 +965,8 @@ func _impact_effects() -> void:
 	result = {"kind": kind, "height": height, "energy": energy, "speed": speed, "entry": entry, "tumble": tumble,
 		"fall": flight.duration, "skips": skips, "clean": last["clean"], "on_target": on_target, "perfect": perfect,
 		"new_kind": new_kind, "pos": pos, "cracks": cracks, "cells": cells, "distance": maxf(-pos.z, 0.0), "slide": 0.0,
-		"rock": rock_key, "pallet": on_pallet}
+		"rock": rock_key, "pallet": on_pallet, "pallet_sank": on_pallet and world.pallet_sunk,
+		"e_down": 0.5 * mass * flight.impact_vel.y * flight.impact_vel.y}
 	var sc := ThrowScore.compute(result)
 	score_total = sc["total"]
 	result["score"] = score_total
@@ -1039,6 +1135,252 @@ func _remembered_list() -> Array:
 	return remembered[k]
 
 
+# ---------------------------------------------------------------- clips and the replay studio
+
+## Every landed throw becomes a clip: the release plus how it landed (see Clips).
+func _make_clip() -> void:
+	if last.is_empty() or result.is_empty():
+		return
+	clip = {
+		"id": "%d-%d" % [Time.get_unix_time_from_system(), rng.randi() % 100000], "t": Time.get_unix_time_from_system(),
+		"cliff": _cliff_key(), "name": cliff["name"], "rock": rock_key, "seed": throw_seed, "wind_s": wind_strength,
+		"p0": Clips.arr(last["p0"]), "v0": Clips.arr(last["v0"]), "spin": float(last["spin"]), "skips_ok": not bool(cliff["ice"]),
+		"spin_axis": Clips.arr(spin_axis), "spin_rate": spin_rate,
+		"kind": result["kind"], "height": result["height"], "energy": result["energy"], "e_down": result["e_down"],
+		"perfect": result["perfect"], "pos": Clips.arr(result["pos"]), "skips": result["skips"], "fall": result["fall"],
+		"distance": result["distance"], "score": result.get("score", 0), "entry": result["entry"],
+		"pallet_sank": result["pallet_sank"], "kept": false,
+		"slide": {"from": Clips.arr(slide_from), "dir": Clips.arr(slide_dir), "speed": slide_speed, "time": slide_time,
+			"stop": slide_stop_t, "fell": fell_in},
+	}
+	Clips.add(career.data, clip)
+
+
+func _keep_clip() -> void:
+	if clip.is_empty():
+		return
+	if Clips.keep(career.data, clip["id"]):
+		career.save()
+		hud.set_keep_visible(true, true)
+		hud.flash("Clip kept: Menu → Studio", Color(0.8, 0.95, 1.0))
+	else:
+		hud.flash("Studio full: delete a clip first", Color(1.0, 0.7, 0.55))
+
+
+## Opens clip i (newest first) in the studio: rebuilds its cliff and replays the throw on a loop.
+func play_clip(i: int) -> void:
+	var list: Array = career.data["clips"]
+	if i < 0 or i >= list.size():
+		return
+	studio_clip = list[i]
+	var key: String = studio_clip["cliff"]
+	if key.begins_with("sandbox:"):
+		cliff = Cliffs.LIST[clampi(int(key.substr(8)), 0, Cliffs.LIST.size() - 1)]
+	elif Content.cliff(key) != null:
+		cliff = Content.cliff(key).world_dict()
+	else:
+		return
+	in_studio = true
+	exporting = false
+	cliff_height = cliff["h"]
+	rock_key = studio_clip["rock"]
+	var r := RandomNumberGenerator.new()
+	r.seed = int(studio_clip["seed"])
+	wind = WindModel.make_random(r, float(studio_clip["wind_s"]), cliff_height)
+	flight = RockFlight.simulate(Clips.v3(studio_clip["p0"]), Clips.v3(studio_clip["v0"]), RockTypes.ROCKS[rock_key], wind,
+		float(studio_clip["spin"]), 0.0, 40.0, bool(studio_clip["skips_ok"]))
+	result = {}
+	for k in ["kind", "height", "energy", "e_down", "perfect", "skips", "fall", "distance", "score", "entry", "pallet_sank"]:
+		result[k] = studio_clip.get(k)
+	result["pos"] = Clips.v3(studio_clip["pos"])
+	var s: Dictionary = studio_clip["slide"]
+	slide_from = Clips.v3(s["from"])
+	slide_dir = Clips.v3(s["dir"])
+	slide_speed = float(s["speed"])
+	slide_time = float(s["time"])
+	slide_stop_t = float(s["stop"])
+	fell_in = bool(s["fell"])
+	spin_axis = Clips.v3(studio_clip["spin_axis"])
+	spin_rate = float(studio_clip["spin_rate"])
+	_studio_world()
+	hud.visible = false
+	menus.close()
+	replay_speed = REPLAY_SPEED
+	studio.open(studio_clip)
+	_start_replay()
+
+
+## The clip's cliff, bare: no target ring, no rocks at your feet, no remembered rocks.
+func _studio_world() -> void:
+	world.build(cliff)
+	world.target_ring.visible = false
+	for c in remembered_root.get_children():
+		c.queue_free()
+	last_rest_node = null
+	for f in feet:
+		(f["node"] as Node).queue_free()
+	feet.clear()
+	hand_rock.visible = false
+	preview.clear()
+	var cd := Content.cliff(String(studio_clip.get("cliff", "")))
+	if result.get("kind", "") == "Thunk":
+		var p: Vector3 = result["pos"]
+		world.set_pallet(Vector3(p.x, 0.0, p.z), false)
+	elif cd != null and cd.pallet_distance > 0.0:
+		world.set_pallet(Vector3(0.0, 0.0, -cd.pallet_distance), false)
+
+
+## In the studio a tap changes the angle; Escape or M closes it. Nothing else (no throws, no cliff hops).
+func _studio_input(event: InputEvent) -> void:
+	if studio.capturing:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_M]:
+		_close_studio()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and state_t > 0.3:
+		replay_angle = (replay_angle + 1) % REPLAY_ANGLES.size()
+		_restart_replay()
+
+
+func _close_studio() -> void:
+	studio.close()
+	in_studio = false
+	exporting = false
+	studio_clip = {}
+	hud.visible = true
+	replay_speed = REPLAY_SPEED
+	_time_scale(1.0)
+	if career_mode:
+		cliff = cliff_def.world_dict()
+		_enter_cliff()
+	else:
+		_set_cliff(cliff_index)
+
+
+## Export: replay once from the start with the controls hidden, capturing frames to a video file.
+func _export_clip() -> void:
+	if not in_studio:
+		return
+	exporting = true
+	_restart_replay()
+	studio.begin_capture(studio_clip)
+	analytics.log_event("export")
+
+
+func _finish_export() -> void:
+	exporting = false
+	var path := studio.end_capture()
+	_restart_replay()
+	if path != "":
+		studio.show_saved(path)
+
+
+# ---------------------------------------------------------------- store and rewarded ads
+
+func _on_reward_pressed() -> void:
+	var kind := "double" if state == State.IMPACT or state == State.REPLAY else "rare"
+	store.show_rewarded(kind)
+
+
+func _on_reward(kind: String) -> void:
+	analytics.log_event("reward_" + kind)
+	match kind:
+		"double":
+			var extra := int(events.get("pebbles", 0))
+			career.data["pebbles"] = career.pebbles() + extra
+			career.save()
+			hud.set_pebbles(career.pebbles(), extra)
+			hud.toast("Pebbles doubled: +%d" % extra)
+		"rare":
+			if state != State.PICK or feet.is_empty():
+				return
+			# swap the middle rock for an obsidian, even before it's unlocked: a taste of what's coming
+			var f: Dictionary = feet[1]
+			(f["node"] as Node).queue_free()
+			var m := _rock_mesh()
+			_style_rock(m, "obsidian")
+			var rd: Dictionary = RockTypes.ROCKS["obsidian"]
+			m.position = Vector3(0.0, cliff_height + float(rd["size"]) * float(rd["flat"]), STAND_Z - 0.4)
+			m.visible = true
+			add_child(m)
+			feet[1] = {"key": "obsidian", "node": m, "glint": true}
+			hud.toast("A rare rock turned up!", Color(0.85, 0.8, 1.0))
+
+
+func _on_purchased(product: String) -> void:
+	analytics.log_event("purchase")
+	if menus.visible:
+		menus.refresh()
+	if product == Store.SUPPORTER:
+		hud.toast("Thank you! Supporter pack unlocked", Color(1.0, 0.9, 0.6))
+		hud.toast("New rock: Moonstone", Color(0.7, 0.95, 1.0))
+		if career_mode:
+			_new_round()
+
+
+# ---------------------------------------------------------------- performance
+
+## High: shadows, MSAA, full particles, full resolution. Low: none of those, 3D at 75% resolution.
+func _apply_quality(level: String) -> void:
+	var low := level == "low"
+	var vp := get_viewport()
+	vp.scaling_3d_scale = 0.75 if low else 1.0
+	vp.msaa_3d = Viewport.MSAA_DISABLED if low else Viewport.MSAA_2X
+	SplashFxScript.particle_scale = 0.5 if low else 1.0
+	world.low_quality = low
+	world.apply_quality()
+
+
+# ---------------------------------------------------------------- onboarding
+
+## A tip from Kai, once ever.
+func _tip(id: String, text: String, delay: float = 0.0) -> void:
+	var tips: Dictionary = career.data["tips"]
+	if tips.has(id):
+		return
+	tips[id] = true
+	career.save()
+	if delay <= 0.0:
+		hud.say(Friend.NAME, text)
+	else:
+		get_tree().create_timer(delay, true, false, true).timeout.connect(hud.say.bind(Friend.NAME, text))
+
+
+func _first_launch() -> bool:
+	return career_mode and int(career.data["records"]["throws"]) == 0
+
+
+## First launch: a ghost hand taps the middle rock.
+func _onboard_pick() -> void:
+	if not _first_launch() or feet.size() < 2:
+		hud.ghost_off()
+		return
+	var n: Node3D = feet[1]["node"]
+	cam.snap()
+	_pose_pick()
+	hud.ghost_tap(cam.unproject_position(n.global_position))
+
+
+## First launch: the ghost hand shows the drag down, then the flick up.
+func _onboard_aim() -> void:
+	if _first_launch():
+		hud.ghost_flick()
+	else:
+		hud.ghost_off()
+
+
+func _onboard_after_throw() -> void:
+	if int(career.data["records"]["throws"]) == 1:
+		_tip("goals", "Nice! See the three goals up top? Each one's a star.", 2.6)
+	elif not events.get("unlocked", []).is_empty():
+		_tip("map", "Something new opened up. Menu → Map to go there.", 2.6)
+	var cheapest := 99999
+	for u in Content.data().upgrades:
+		if career.upgrade_cost(u.id) > 0:
+			cheapest = mini(cheapest, career.upgrade_cost(u.id))
+	if career.pebbles() >= cheapest:
+		_tip("upgrades", "You've got enough pebbles for an upgrade. Menu → Upgrades.", 4.0)
+
+
 # ---------------------------------------------------------------- replay
 
 ## The flight is precomputed, so a replay just samples it again from another camera, in slow motion.
@@ -1051,6 +1393,8 @@ func _start_replay() -> void:
 
 
 func _restart_replay() -> void:
+	if in_studio and bool(cliff["ice"]) and replay_impact_done:
+		_studio_world()   # fresh ice, so the break plays again
 	replay_start = maxf(0.0, flight.duration - REPLAY_LEAD)
 	replay_end = flight.duration + REPLAY_TAIL + (minf(slide_stop_t, 3.0) if result["kind"] == "Ice skitter" else 0.0)
 	replay_t = replay_start
@@ -1063,10 +1407,12 @@ func _restart_replay() -> void:
 	_style_rock(flying_rock, rock_key)
 	flying_rock.visible = true
 	hud.set_replay("●  REPLAY  ·  %s" % REPLAY_ANGLES[replay_angle])
+	if in_studio:
+		studio.set_angle(REPLAY_ANGLES[replay_angle])
 	hud.set_score(0, "")
 	hud.show_splash("", Color.WHITE)  # a clean frame: the replay is the clip
 	hud.show_result("")
-	_time_scale(REPLAY_SPEED)
+	_time_scale(replay_speed)
 	_pose_replay(flight.sample(replay_t))
 	cam.snap()
 
@@ -1094,13 +1440,23 @@ func _step_replay(delta: float) -> void:
 			flying_rock.visible = false
 	_pose_replay(p)
 	if replay_t >= replay_end:
-		_new_round()
+		if not in_studio:
+			_new_round()
+		elif exporting:
+			_finish_export()
+		else:
+			_restart_replay()   # the studio loops
 
 
 func _replay_impact() -> void:
 	var kind: String = result["kind"]
 	var pos: Vector3 = result["pos"]
 	var rock: Dictionary = RockTypes.ROCKS[rock_key]
+	if in_studio and world.ice != null and kind in ["Punch-through", "Ice skitter"]:
+		# the studio rebuilt the ice, so break it again on cue
+		world.ice.hit(pos, float(result.get("e_down", 0.0)))
+	if in_studio and kind == "Thunk" and bool(result.get("pallet_sank", false)):
+		world.sink_pallet()
 	match kind:
 		"Ice skitter":
 			world.fx.play("Ice dust", pos, 0.3)

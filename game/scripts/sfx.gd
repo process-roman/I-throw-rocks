@@ -1,15 +1,17 @@
 extends Node
-## Placeholder sound, synthesised in code so the prototype needs no audio files. The first run caches the
-## results in user://sfx_cache, so later starts are instant. A sound designer replaces these later; what
+## Placeholder sound, synthesised in code so the prototype needs no audio files. tools/bake_sfx.gd bakes the
+## results into res://audio/baked (a build without them synthesises once and caches in user://). A sound designer replaces these later; what
 ## this tests is the layering and the timing: thunk + body + spray tail + delayed echo, ice voices,
 ## wind that rises during the fall, ambience that ducks just before impact, and the friend's grunts.
 
 const RATE := 22050
 const VOICES := 16
 const CACHE := "user://sfx_cache_v1"
+const BAKED := "res://audio/baked"   # pre-made by tools/bake_sfx.gd, so a first launch on a phone is instant
+const AMBIENCES := {"lake": "ambient", "dawn": "ambient_dawn", "rain": "ambient_rain"}
 const NAMES: Array[String] = [
 	"thunk", "body", "spray", "bloop", "plunk", "plip", "smack", "crack", "pew", "boom", "chime",
-	"tick", "click", "whoosh", "wind", "ambient", "grunt0", "grunt1", "grunt2", "grunt3",
+	"tick", "click", "whoosh", "wind", "ambient", "ambient_dawn", "ambient_rain", "grunt0", "grunt1", "grunt2", "grunt3",
 ]
 
 var streams := {}
@@ -137,6 +139,26 @@ func set_wind(amount: float) -> void:
 	_wind.pitch_scale = lerpf(0.6, 1.8, clampf(amount, 0.0, 1.0))
 
 
+## Volume setting for a bus, 0..1.
+func set_volume(bus: String, linear: float) -> void:
+	var i := AudioServer.get_bus_index(bus)
+	if i >= 0:
+		AudioServer.set_bus_volume_db(i, linear_to_db(maxf(linear, 0.0001)))
+		AudioServer.set_bus_mute(i, linear <= 0.001)
+	if bus == "Sfx":
+		var e := AudioServer.get_bus_index("Echo")
+		if e >= 0:
+			AudioServer.set_bus_volume_db(e, linear_to_db(maxf(linear, 0.0001)))
+
+
+## The background: "lake" (everyone), "dawn" or "rain" (Supporter pack).
+func set_ambience(which: String) -> void:
+	var n: String = AMBIENCES.get(which, "ambient")
+	if _ambient != null and streams.has(n) and _ambient.stream != streams[n]:
+		_ambient.stream = streams[n]
+		_ambient.play()
+
+
 ## Ambience ducks in the last half second before impact (the beat of silence) and comes back after.
 func duck(on: bool) -> void:
 	_duck = 1.0 if on else 0.0
@@ -153,13 +175,17 @@ func _process(delta: float) -> void:
 func _load_or_synth() -> void:
 	DirAccess.make_dir_recursive_absolute(CACHE)
 	for n in NAMES:
+		var baked := "%s/%s.res" % [BAKED, n]
+		if ResourceLoader.exists(baked):
+			streams[n] = load(baked)
+			continue
 		var path := "%s/%s.res" % [CACHE, n]
 		if ResourceLoader.exists(path):
 			var s := ResourceLoader.load(path) as AudioStreamWAV
 			if s != null:
 				streams[n] = s
 				continue
-		var loop := n == "wind" or n == "ambient"
+		var loop := n == "wind" or n.begins_with("ambient")
 		var wav := _wav(call("_s_" + n), loop)
 		streams[n] = wav
 		ResourceSaver.save(wav, path)
@@ -406,6 +432,49 @@ func _s_ambient() -> PackedFloat32Array:
 		hiss += (x - hiss) * _a(3000.0)
 		var swell := 0.45 + 0.55 * pow(sin(PI * t * 2.0 / 5.0), 2.0)
 		b[i] = lo * swell * 3.0 + hiss * 0.04
+	return b
+
+
+## Supporter ambience: the lake bed plus a dawn chorus of little two-note chirps.
+func _s_ambient_dawn() -> PackedFloat32Array:
+	var b := _s_ambient()
+	var n := b.size()
+	for k in 26:
+		var at := int(_rng.randf() * (n - RATE))
+		var f := _rng.randf_range(2600.0, 4800.0)
+		var notes := _rng.randi_range(2, 4)
+		var amp := _rng.randf_range(0.08, 0.22)
+		for j in notes:
+			var start := at + j * int(RATE * 0.11)
+			var len := int(RATE * 0.07)
+			var ph := 0.0
+			var fj := f * (1.0 + 0.12 * float(j % 2))
+			for i in len:
+				if start + i >= n:
+					break
+				var u := float(i) / float(len)
+				ph += TAU * fj * (1.0 + 0.25 * (1.0 - u)) / RATE
+				b[start + i] += sin(ph) * sin(PI * u) * amp
+	return b
+
+
+## Supporter ambience: soft rain hiss with drips on the water.
+func _s_ambient_rain() -> PackedFloat32Array:
+	var b := _buf(5.0)
+	var hiss := 0.0
+	var lo := 0.0
+	for i in b.size():
+		var x := _n()
+		hiss += (x - hiss) * _a(2400.0)
+		lo += (x - lo) * _a(300.0)
+		b[i] = hiss * 0.35 + lo * 0.6
+	for k in 140:
+		var at := int(_rng.randf() * (b.size() - 2000))
+		var f := _rng.randf_range(900.0, 2200.0)
+		var amp := _rng.randf_range(0.05, 0.2)
+		for i in 1500:
+			var t := float(i) / RATE
+			b[at + i] += sin(TAU * f * t * (1.0 + t * 6.0)) * exp(-t * 60.0) * amp
 	return b
 
 

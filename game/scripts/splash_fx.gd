@@ -14,6 +14,12 @@ var _fade: Gradient
 var _grow: Curve
 var _sheet_noise: NoiseTexture2D
 
+## Particle budget: low quality halves every burst, and no more than MAX_LIVE particles are alive at once
+## (a big burst on top of others gets trimmed rather than dropping frames).
+const MAX_LIVE := 1500
+static var particle_scale := 1.0
+static var live := 0
+
 
 func _init() -> void:
 	var g := Gradient.new()
@@ -135,7 +141,9 @@ func _burst(at: Vector3, o: Dictionary) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.one_shot = true
 	p.explosiveness = o.get("explode", 0.92)
-	p.amount = maxi(int(o.get("count", 30)), 1)
+	var want := int(float(o.get("count", 30)) * particle_scale)
+	p.amount = clampi(mini(want, MAX_LIVE - live), 1, maxi(want, 1))
+	live += p.amount
 	p.lifetime = o.get("life", 1.5)
 	p.mesh = _quad
 	p.material_override = o.get("mat", _drop_mat)
@@ -169,6 +177,8 @@ func _burst(at: Vector3, o: Dictionary) -> CPUParticles3D:
 	p.position = at
 	add_child(p)
 	p.emitting = true
+	var n := p.amount
+	p.tree_exiting.connect(func() -> void: live = maxi(live - n, 0))
 	get_tree().create_timer(p.lifetime + 0.8).timeout.connect(p.queue_free)
 	return p
 

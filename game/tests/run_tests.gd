@@ -14,6 +14,7 @@ func _run() -> void:
 	# never touch the player's own save
 	SaveGame.path = "user://test_save.json"
 	SaveGame.erase()
+	Analytics.path = "user://test_analytics.json"
 	print("--- flight")
 	test_flight()
 	print("--- flick")
@@ -32,6 +33,8 @@ func _run() -> void:
 	test_save()
 	print("--- goals and career")
 	test_career()
+	print("--- clips, video, store, stats, perf")
+	test_phase4()
 	print("--- smoke (full game loop)")
 	await test_smoke()
 	print("--- smoke (career)")
@@ -359,7 +362,7 @@ func test_content() -> void:
 	check(ok, "every cliff has three known goals with text and a hint, and a unique id")
 	check(idx.regions[0].cliffs[-1].finale and idx.regions[1].cliffs[-1].finale, "each region ends in a finale")
 	check(Content.previous_cliff(cliffs[0].id) == "" and Content.previous_cliff(cliffs[1].id) == cliffs[0].id, "cliffs open in order")
-	check(RockTypes.ROCKS.size() == 6 and RockTypes.ROCKS.has("obsidian"), "six rocks load from the content files")
+	check(RockTypes.ROCKS.size() == 7 and RockTypes.ROCKS.has("obsidian") and RockTypes.ROCKS.has("moonstone"), "seven rocks load from the content files")
 	check(idx.upgrades.size() == 3 and idx.upgrades[0].max_level() == 5, "three upgrades with five levels each")
 	check(Content.cliff("lookout").resource_path == "res://content/cliffs/lookout.tres" and idx.rocks[0].resource_path.begins_with("res://content/rocks/"),
 		"the index uses the cliff and rock files themselves, not embedded copies")
@@ -471,12 +474,63 @@ func test_career_smoke() -> void:
 		keys[f["key"]] = true
 	check(keys.keys().all(func(k: String) -> bool: return k in ["river", "granite"]), "only unlocked rocks lie at your feet (%s)" % ", ".join(keys.keys()))
 	check(main.target.is_equal_approx(Vector3(0, 0, -12)), "the career target ring is fixed per cliff")
+	check(main.hud.ghost.mode == "tap", "first launch: a ghost hand shows which rock to tap")
+	main.debug_pick_key("granite")
+	check(main.hud.ghost.mode == "flick", "then shows the drag-down-and-flick")
 	var res: Dictionary = await throw_and_wait(main, "granite")
 	check(res.has("back") and float(res["distance"]) > 15.0, "a full throw off Diving Rock goes %.1f m" % float(res.get("distance", 0.0)))
 	check(main.career.stars_of("diving_rock")[0], "and earns the distance star")
 	check(main.career.pebbles() > 0 and main.career.data["remembered"].get("diving_rock", []).size() >= 1, "pebbles paid; the sunk rock is remembered")
 	var disk := SaveGame.load_save()
 	check(int(disk["pebbles"]) == main.career.pebbles() and disk["stars"].has("diving_rock"), "progress is on disk right away")
+	check(main.hud.ghost.mode == "" and main.career.data["tips"].has("goals"), "after the first throw the hand goes; Kai points at the goals, once")
+	check(int(main.analytics.data["throws"]) >= 1 and float(main.analytics.data["first_throw_secs"]) >= 0.0, "play stats count the throw and time the first one")
+
+	# the replay studio
+	var clips: Array = main.career.data["clips"]
+	check(clips.size() >= 1 and clips[0]["cliff"] == "diving_rock", "the throw is saved as a clip")
+	var saved_pos := Clips.v3(clips[0]["pos"])
+	main.play_clip(0)
+	await process_frame
+	check(main.in_studio and main.state == 6 and main.studio.visible and not main.hud.visible, "a clip opens in the studio")
+	var off: float = main.flight.impact_pos.distance_to(saved_pos)
+	check(off < 0.05, "the re-simulated flight lands where the throw did (%.3f m off)" % off)
+	var loops := 0
+	var last_t: float = main.replay_t
+	for i in 1200:
+		await process_frame
+		if main.replay_t < last_t:
+			loops += 1
+			break
+		last_t = main.replay_t
+	check(loops == 1 and main.in_studio and main.state == 6, "the studio loops the replay")
+	main.studio._next_speed()
+	await process_frame
+	await process_frame
+	check(is_equal_approx(Engine.time_scale, 0.25), "and plays it super slow on request")
+	main.menus.open("Studio", "diving_rock")
+	await process_frame
+	check(main.menus._content.get_child_count() >= 2, "the Studio tab lists the clips")
+	main.menus.close()
+	main._close_studio()
+	await process_frame
+	await process_frame
+	check(not main.in_studio and main.state == 0 and main.hud.visible and main.cliff_def.id == "diving_rock" and is_equal_approx(Engine.time_scale, 1.0), "closing the studio goes back to the cliff")
+
+	# rewarded ads and quality levels
+	main.store.auto_confirm = true
+	main.career.data["ads"]["last_reward"] = 0
+	var before: int = main.career.pebbles()
+	main.events = {"pebbles": 12}
+	main.store.show_rewarded("double")
+	check(main.career.pebbles() == before + 12, "a rewarded ad doubles a throw's pebbles")
+	main.career.data["ads"]["last_reward"] = 0
+	main.store.show_rewarded("rare")
+	check(main.feet[1]["key"] == "obsidian", "or turns up a rare rock at your feet")
+	main._apply_quality("low")
+	check(main.get_viewport().scaling_3d_scale < 0.8 and not main.world.sun.shadow_enabled and main.SplashFxScript.particle_scale < 0.6, "low quality: smaller 3D resolution, no shadows, fewer particles")
+	main._apply_quality("high")
+	check(main.world.sun.shadow_enabled and main.SplashFxScript.particle_scale == 1.0, "high quality brings them back")
 
 	main.go_to_cliff("high_shelf")
 	await process_frame
@@ -519,7 +573,7 @@ func test_career_smoke() -> void:
 	check(main.career.stars_of("lookout")[0] and int(main.events.get("finale_goal", -1)) == 0, "30 cells shatters the lake: the Lake Country finale star")
 	check(main.world.ice.broken_count() > holes_before + 25, "and the whole lake breaks up (%d holes)" % main.world.ice.broken_count())
 
-	for t in ["Map", "Journal", "Upgrades", "Settings"]:
+	for t in ["Map", "Journal", "Upgrades", "Studio", "Settings"]:
 		main.menus.open(t, "lookout")
 		await process_frame
 		check(main.menus.visible and main.menus._content.get_child_count() > 2, "the %s tab builds" % t)
@@ -528,3 +582,109 @@ func test_career_smoke() -> void:
 	await process_frame
 	var again := Career.new()
 	check(again.stars_of("diving_rock")[0], "a fresh launch loads the stars back")
+
+
+# ------------------------------------------------------------------ phase 4: clips, video, store, stats, perf
+
+func test_phase4() -> void:
+	var data := SaveGame.defaults()
+	for i in 8:
+		Clips.add(data, {"id": "c%d" % i, "kind": "Crown", "name": "Test", "distance": 10.0 + i})
+	check(data["clips"].size() == Clips.RECENT and data["clips"][0]["id"] == "c7", "only the last %d throws are kept automatically, newest first" % Clips.RECENT)
+	check(Clips.keep(data, "c5"), "a clip can be kept")
+	for i in 6:
+		Clips.add(data, {"id": "d%d" % i})
+	check(not Clips.find(data, "c5").is_empty() and data["clips"].size() == Clips.RECENT + 1, "a kept clip survives newer throws")
+	for i in Clips.KEPT + 3:
+		Clips.add(data, {"id": "e%d" % i})
+		Clips.keep(data, "e%d" % i)
+	check(Clips.kept_count(data) == Clips.KEPT, "no more than %d clips can be kept" % Clips.KEPT)
+	Clips.remove(data, "c5")
+	check(Clips.find(data, "c5").is_empty(), "a clip can be deleted")
+	check(Clips.title({"kind": "Crown", "name": "Diving Rock", "distance": 33.6}) == "Crown · Diving Rock · 34 m", "clip titles read well")
+
+	# the video file: a valid Motion-JPEG AVI with an index
+	var img := Image.create(16, 24, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.2, 0.5, 0.8))
+	var jpg := img.save_jpg_to_buffer(0.8)
+	var p := "user://test_clip.avi"
+	var w := AviWriter.new()
+	check(w.open(p, 16, 24, 30), "the AVI writer opens a file")
+	for i in 3:
+		w.add_frame(jpg)
+	check(w.close() == 3, "three frames written")
+	var b := FileAccess.get_file_as_bytes(p)
+	var riff := b.slice(0, 4).get_string_from_ascii() == "RIFF" and b.slice(8, 12).get_string_from_ascii() == "AVI "
+	check(riff and b.decode_u32(4) == b.size() - 8, "RIFF header and size are right (%d bytes)" % b.size())
+	check(b.decode_u32(48) == 3 and b.decode_u32(64) == 16 and b.decode_u32(68) == 24, "avih: 3 frames, 16×24")
+	var at := b.size() - (8 + 3 * 16)
+	check(b.slice(at, at + 4).get_string_from_ascii() == "idx1" and b.decode_u32(at + 4) == 48, "idx1 has an entry per frame")
+	var movi := 0
+	for i in range(0, b.size() - 4):
+		if b[i] == 0x6D and b.slice(i, i + 4).get_string_from_ascii() == "movi":
+			movi = i
+			break
+	var first := movi + b.decode_u32(at + 16)
+	check(b.slice(first, first + 4).get_string_from_ascii() == "00dc" and b.decode_u32(first + 4) == jpg.size(), "index offsets point at the frames")
+	check(b.decode_u16(first + 8) == 0xD8FF, "frames are JPEGs")
+	DirAccess.remove_absolute(p)
+
+	# the store: rewarded ads with a cooldown, the supporter pack
+	var c := Career.new(false)
+	c.autosave = false
+	var store := Store.new()
+	store.setup(c)
+	store.auto_confirm = true
+	var got := []
+	store.reward_granted.connect(func(k: String) -> void: got.append(k))
+	check(store.can_reward() and store.reward_label("double").begins_with("▶ Ad"), "a rewarded ad is on offer")
+	store.show_rewarded("double")
+	check(got == ["double"] and not store.can_reward(), "watching it grants the reward, then it rests for a while")
+	check(store.can_reward(Time.get_unix_time_from_system() + Store.REWARD_COOLDOWN + 1.0), "and comes back after %d s" % Store.REWARD_COOLDOWN)
+	var moon := Content.rock("moonstone")
+	check(moon != null and moon.supporter_only and not c.rock_unlocked(moon), "the Moonstone is locked without the pack")
+	store.buy_supporter()
+	check(store.owns_supporter() and c.rock_unlocked(moon) and store.reward_label("rare").begins_with("★"), "the Supporter pack unlocks it, and rewards skip the ad")
+	Clips.add(c.data, {"id": "k", "kept": true})
+	Clips.add(c.data, {"id": "u"})
+	c.data["pebbles"] = 50
+	c.reset()
+	check(c.data["supporter"] and c.pebbles() == 0 and c.data["clips"].size() == 1, "reset keeps the purchase and kept clips")
+	store.free()
+
+	# play stats
+	Analytics.path = "user://test_analytics.json"
+	DirAccess.remove_absolute(Analytics.path)
+	var a := Analytics.new()
+	var t0 := 1.0e9
+	a.start_session(c, t0)
+	a.on_release(true, "Diving Rock", t0 + 6.5)
+	a.on_throw("diving_rock", {}, {"goals": []}, c)
+	a.on_release(true, "Diving Rock", t0 + 30.0)
+	a.on_throw("diving_rock", {}, {"goals": [0]}, c)
+	a.log_event("export")
+	var b2 := Analytics.new()
+	b2.start_session(c, t0 + Analytics.DAY + 60.0)
+	var s := b2.summary()
+	check(is_equal_approx(float(s["first_throw_secs"]), 6.5), "time to the first throw is measured (%.1f s)" % float(s["first_throw_secs"]))
+	check(s["sessions"] == 2 and s["d1"] and not s["d7"] and s["days_played"] == 2, "sessions and next-day return are counted")
+	check(is_equal_approx(float(s["throws_per_session"]), 1.0) and b2.data["funnel"].get("diving_rock:0", 0) == 2, "throws per session and the goal funnel (star 1 on throw 2)")
+	check(s["exports"] == 1 and b2.summary_text().contains("Clips exported: 1"), "exports are counted")
+	a.free()
+	b2.free()
+	DirAccess.remove_absolute(Analytics.path)
+
+	# the performance governor
+	var perf := PerfGovernor.new()
+	var levels := []
+	perf.level_changed.connect(func(l: String) -> void: levels.append(l))
+	perf.set_mode("auto")
+	for i in 400:
+		perf._process(1.0 / 60.0)
+	check(perf.level == "high", "auto stays high at 60 fps")
+	for i in 300:
+		perf._process(1.0 / 30.0)
+	check(perf.level == "low" and levels[-1] == "low", "auto drops to low when it runs at 30 fps")
+	perf.set_mode("high")
+	check(perf.level == "high", "a fixed choice wins")
+	perf.free()

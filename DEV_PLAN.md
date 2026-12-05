@@ -108,6 +108,27 @@ Goal: a complete two-region career loop.
 5. **Accessibility & settings polish,** onboarding (first throw in under 10 s, no text walls).
 6. **Store prep:** icon, screenshots, preview video made from in-game clips, privacy labels.
 
+**Status (Dec 2026):** items 1–6 exist in `game/` (see `game/README.md` and `game/STORE.md`). Started before Gates 0–3 were run.
+
+What's built:
+- **Studio:** saved clips, three angles and three speeds, a watermark, and Motion-JPEG `.avi` export on desktop.
+- **Store:** the Supporter pack (no ads, the Moonstone, dawn and rain ambiences) and rewarded ads for double pebbles and a rare rock. Both run on a mock backend.
+- **Play stats:** local only, with an opt-in switch that uploads nothing yet.
+- **Graphics:** an Auto/High/Low governor plus a particle cap.
+- **Sound:** baked sounds.
+- **Settings:** volumes, bigger text, screen shake, the camera frame.
+- **Onboarding:** a ghost-hand tutorial and one-time tips from Kai.
+- **Store prep:** a new icon and the listing draft.
+
+Still needed:
+- real StoreKit, Play Billing and ad-network plugins;
+- a stats backend, for D1/D7 across players;
+- phone MP4 export with the share sheet;
+- the 60 fps check on a real 3-year-old iPhone;
+- store screenshots and the preview video at store sizes;
+- the privacy policy and support URLs;
+- the open decisions in `game/STORE.md`.
+
 **Gate 4 (soft launch):** TestFlight + one small market. Targets (rule-of-thumb): D1 ≥ 35%, D7 ≥ 12%, clips exported by a visible share of players.
 
 ---

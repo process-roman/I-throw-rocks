@@ -8,6 +8,8 @@ signal menu_pressed
 signal cliff_pressed
 signal next_pressed
 signal offer_pressed
+signal keep_pressed
+signal reward_pressed
 
 const GOLD := Color(1.0, 0.84, 0.35)
 const TOAST_TIME := 2.0
@@ -32,6 +34,10 @@ var friend_label: Label
 var cliff_button: Button
 var next_button: Button
 var offer_button: Button
+var keep_button: Button
+var reward_button: Button
+var frame: FrameOverlay
+var ghost: GhostHand
 var _flash_t := 0.0
 var _friend_t := 0.0
 var _gain_t := 0.0
@@ -172,8 +178,42 @@ func _ready() -> void:
 		offer_pressed.emit())
 	offer_button.custom_minimum_size = Vector2(250.0, 62.0)
 	_bottom(offer_button, false)
+	offer_button.offset_top = -180.0
+	offer_button.offset_bottom = -116.0
 	offer_button.visible = false
 	root.add_child(offer_button)
+
+	keep_button = _button("Keep clip", func() -> void: keep_pressed.emit())
+	keep_button.anchor_top = 1.0
+	keep_button.anchor_bottom = 1.0
+	keep_button.anchor_left = 1.0
+	keep_button.anchor_right = 1.0
+	keep_button.offset_left = -214.0
+	keep_button.offset_right = -14.0
+	keep_button.offset_top = -180.0
+	keep_button.offset_bottom = -116.0
+	keep_button.visible = false
+	root.add_child(keep_button)
+
+	reward_button = _button("▶ Ad: double pebbles", func() -> void:
+		reward_button.visible = false
+		reward_pressed.emit())
+	reward_button.custom_minimum_size = Vector2(300.0, 62.0)
+	_bottom(reward_button, false)
+	reward_button.visible = false
+	root.add_child(reward_button)
+
+	frame = FrameOverlay.new()
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.visible = false
+	root.add_child(frame)
+	root.move_child(frame, 0)
+
+	ghost = GhostHand.new()
+	ghost.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(ghost)
 
 
 func _bottom(b: Button, right: bool) -> void:
@@ -374,3 +414,129 @@ func _stars_bb(stars: Array) -> String:
 	for on in stars:
 		s += "[color=#ffd659]★[/color]" if on else "[color=#8a8f96]★[/color]"
 	return s
+
+
+# ---------------------------------------------------------------- clips, offers, the camera frame, onboarding
+
+func set_keep_visible(on: bool, kept: bool = false) -> void:
+	keep_button.visible = on
+	keep_button.disabled = kept
+	keep_button.text = "Kept ✓" if kept else "Keep clip"
+
+
+func offer_reward(text: String) -> void:
+	reward_button.text = text
+	reward_button.visible = true
+
+
+func clear_reward() -> void:
+	reward_button.visible = false
+
+
+## The phone-camera look: corner brackets, and a REC dot with a running clock while recording.
+func set_camera_frame(on: bool) -> void:
+	frame.visible = on
+
+
+func set_recording(on: bool) -> void:
+	if on and not frame.recording:
+		frame.rec_t = 0.0
+	frame.recording = on
+
+
+## The first-launch ghost hand: "tap" a point, or show the drag-down-then-flick-up throw.
+func ghost_tap(at: Vector2) -> void:
+	ghost.show_tap(at)
+
+
+func ghost_flick() -> void:
+	ghost.show_flick()
+
+
+func ghost_off() -> void:
+	ghost.mode = ""
+	ghost.queue_redraw()
+
+
+class FrameOverlay extends Control:
+	var recording := false
+	var rec_t := 0.0
+
+	func _process(delta: float) -> void:
+		if visible:
+			rec_t += delta / maxf(Engine.time_scale, 0.01)
+			queue_redraw()
+
+	func _draw() -> void:
+		var s := size
+		var m := 26.0
+		var l := 70.0
+		var c := Color(1, 1, 1, 0.75)
+		for corner in [Vector2(m, m), Vector2(s.x - m, m), Vector2(m, s.y - m), Vector2(s.x - m, s.y - m)]:
+			var dx := l if corner.x < s.x * 0.5 else -l
+			var dy := l if corner.y < s.y * 0.5 else -l
+			draw_line(corner, corner + Vector2(dx, 0), c, 4.0)
+			draw_line(corner, corner + Vector2(0, dy), c, 4.0)
+		if recording:
+			var font := ThemeDB.fallback_font
+			if fmod(rec_t, 1.0) < 0.6:
+				draw_circle(Vector2(s.x * 0.5 - 70.0, s.y - 62.0), 9.0, Color(1.0, 0.2, 0.2))
+			var secs := int(rec_t)
+			draw_string(font, Vector2(s.x * 0.5 - 52.0, s.y - 52.0), "REC  00:%02d" % (secs % 60), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(1, 1, 1, 0.9))
+
+
+class GhostHand extends Control:
+	var mode := ""
+	var at := Vector2.ZERO
+	var t := 0.0
+
+	func show_tap(p: Vector2) -> void:
+		mode = "tap"
+		at = p
+		t = 0.0
+
+	func show_flick() -> void:
+		mode = "flick"
+		t = 0.0
+
+	func _process(delta: float) -> void:
+		if mode != "":
+			t += delta / maxf(Engine.time_scale, 0.01)
+			queue_redraw()
+
+	func _draw() -> void:
+		if mode == "":
+			return
+		var p := at
+		var press := false
+		var trail := Vector2.ZERO
+		if mode == "tap":
+			var u := fmod(t, 1.4)
+			press = u > 0.5 and u < 0.8
+			p = at + Vector2(18.0, 30.0) * (0.0 if press else 1.0)
+		else:
+			# drag down slowly, then flick up fast: a 2.4 s loop
+			var u := fmod(t, 2.4)
+			var top := Vector2(size.x * 0.5, size.y * 0.58)
+			var low := Vector2(size.x * 0.5, size.y * 0.72)
+			var end := Vector2(size.x * 0.5, size.y * 0.36)
+			if u < 0.3:
+				p = top
+			elif u < 1.2:
+				p = top.lerp(low, smoothstep(0.3, 1.2, u))
+				press = true
+			elif u < 1.45:
+				var k := (u - 1.2) / 0.25
+				p = low.lerp(end, k * k)
+				press = true
+				trail = low
+			else:
+				p = end
+				modulate.a = clampf(1.0 - (u - 1.45) / 0.5, 0.0, 1.0)
+			if u < 1.45:
+				modulate.a = 1.0
+		if trail != Vector2.ZERO:
+			draw_line(trail, p, Color(1, 1, 1, 0.35), 10.0)
+		draw_circle(p, 34.0 if press else 40.0, Color(1, 1, 1, 0.22))
+		draw_circle(p, 22.0 if press else 26.0, Color(1, 1, 1, 0.85))
+		draw_arc(p, 26.0, 0.0, TAU, 32, Color(0, 0, 0, 0.5), 3.0)

@@ -10,6 +10,7 @@ var _look := Vector3(0.0, 0.0, -1.0)
 var _snapped := false
 var _shake := 0.0
 var _shake_t := 0.0
+var shake_scale := 1.0      # 0 turns screen shake off (accessibility setting)
 
 
 func _ready() -> void:
@@ -38,7 +39,7 @@ func snap() -> void:
 
 ## 0..1. Decays on its own.
 func shake(amount: float) -> void:
-	_shake = maxf(_shake, amount)
+	_shake = maxf(_shake, amount * shake_scale)
 
 
 func _process(delta: float) -> void:

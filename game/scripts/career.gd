@@ -74,6 +74,8 @@ func cliff_unlocked(cliff_id: String) -> bool:
 
 
 func rock_unlocked(r: RockDef) -> bool:
+	if r.supporter_only and not bool(data.get("supporter", false)):
+		return false
 	return total_stars() >= r.unlock_stars
 
 
@@ -307,8 +309,15 @@ func set_remembered(cliff_id: String, list: Array) -> void:
 	data["remembered"][cliff_id] = out
 
 
+## Settings, the Supporter purchase, kept clips and seen tips survive a reset.
 func reset() -> void:
 	var keep: Dictionary = data["settings"].duplicate()
+	var old := data
 	data = SaveGame.defaults()
 	data["settings"] = keep
+	for k in ["supporter", "ads", "tips"]:
+		data[k] = old[k]
+	for c: Dictionary in old["clips"]:
+		if c.get("kept", false):
+			data["clips"].append(c)
 	save()

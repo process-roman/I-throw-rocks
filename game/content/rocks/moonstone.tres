@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="RockDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/rock_def.gd" id="1_c2jt5"]
+
+[resource]
+script = ExtResource("1_c2jt5")
+id = "moonstone"
+name = "Moonstone"
+blurb = "A thank-you for supporters. Pale, smooth, and it glows. Throws like a good skipping stone, no better."
+mass = 0.9
+size = 0.1
+flat = 0.62
+vt = 42.0
+curve = 0.55
+skip = 0.75
+color = Color(0.78, 0.84, 0.92, 1)
+rarity = 0.6
+supporter_only = true
+glow = true

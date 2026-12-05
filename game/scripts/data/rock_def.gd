@@ -18,6 +18,8 @@ extends Resource
 @export var rarity := 1.0        ## weight when the three rocks at your feet are picked
 @export var glint := false       ## rare: sparkles when it turns up at your feet
 @export var unlock_stars := 0    ## total stars needed before it can turn up
+@export var supporter_only := false  ## only turns up for owners of the Supporter pack
+@export var glow := false        ## gives off a soft light of its own
 ## "" normal, "shatter" breaks apart on ice, "float" pops back up, "sleek" enters cleanly (easier Rips)
 @export var special := ""
 
@@ -26,5 +28,5 @@ func to_dict() -> Dictionary:
 	return {
 		"id": id, "name": name, "mass": mass, "size": size, "flat": flat, "vt": vt, "curve": curve,
 		"power_mult": power_mult, "skip": skip, "color": color, "rarity": rarity, "glint": glint,
-		"unlock_stars": unlock_stars, "special": special,
+		"unlock_stars": unlock_stars, "special": special, "supporter_only": supporter_only, "glow": glow,
 	}

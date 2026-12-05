@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Cliff Rocks"
-config/description="Grey-box build: core throw, impact moment, two-region career"
+config/description="Grey-box build: core throw, impact moment, two-region career, replay studio and store prep"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"

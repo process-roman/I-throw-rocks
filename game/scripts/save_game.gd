@@ -19,9 +19,15 @@ static func defaults() -> Dictionary:
 		"upgrades": {"arm": 0, "grip": 0, "eye": 0},
 		"journal": {},          # splash kind -> times seen
 		"records": {"distance": 0.0, "fall": 0.0, "splash": 0.0, "skips": 0, "throws": 0, "perfects": 0, "cells": 0},
-		"settings": {"haptics": true, "left_handed": false, "assist": false, "debug": false, "sandbox": false},
+		"settings": {"haptics": true, "left_handed": false, "assist": false, "debug": false, "sandbox": false,
+			"big_text": false, "shake": true, "sfx_volume": 1.0, "ambience_volume": 1.0, "camera_frame": false,
+			"quality": "auto", "ambience": "lake", "share_stats": false},
 		"cliff": "",            # where you were standing
 		"remembered": {},       # cliff id -> [{"key", "pos": [x, y, z], "rot": [x, y, z], "frozen"}]
+		"tips": {},             # onboarding tips already shown
+		"clips": [],            # saved throws for the replay studio (see Clips)
+		"supporter": false,     # bought the Supporter pack
+		"ads": {"last_reward": 0, "rewards": 0},
 	}
 
 
@@ -40,7 +46,7 @@ static func write(data: Dictionary) -> bool:
 	if f == null:
 		push_warning("could not write the save: %s" % error_string(FileAccess.get_open_error()))
 		return false
-	f.store_string(JSON.stringify(data))
+	f.store_string(JSON.stringify(data, "", true, true))   # full precision, so saved clips replay exactly
 	f.close()
 	if FileAccess.file_exists(path):
 		DirAccess.copy_absolute(path, path + ".bak")

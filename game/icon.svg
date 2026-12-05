@@ -1,7 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="24" fill="#2b5d73"/>
-  <path d="M0 96 L44 40 L60 60 L76 34 L128 96 Z" fill="#8a7a66"/>
-  <rect y="96" width="128" height="32" fill="#1d4250"/>
-  <circle cx="92" cy="22" r="10" fill="#e8a23a"/>
-  <ellipse cx="88" cy="98" rx="14" ry="4" fill="none" stroke="#e8f6ff" stroke-width="3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Cliff Rocks app icon: a rock arcing off a cliff into a crown splash. Store sizes are exported from this. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3f79b0"/>
+      <stop offset="1" stop-color="#cfe1e6"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f6f86"/>
+      <stop offset="1" stop-color="#173f52"/>
+    </linearGradient>
+    <linearGradient id="cliff" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6e6255"/>
+      <stop offset="1" stop-color="#9a8a75"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <circle cx="820" cy="190" r="70" fill="#f2c063"/>
+  <rect y="690" width="1024" height="334" fill="url(#water)"/>
+  <path d="M0 250 L250 250 L300 300 L310 1024 L0 1024 Z" fill="url(#cliff)"/>
+  <path d="M0 250 L250 250 L262 268 L0 268 Z" fill="#6f8f4e"/>
+  <path d="M300 300 C 450 120, 620 260, 690 610" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-dasharray="2 40" opacity="0.85"/>
+  <!-- the crown splash -->
+  <g fill="#e8f6ff">
+    <path d="M610 700 C 600 640, 590 600, 570 560 C 610 600, 630 640, 640 700 Z"/>
+    <path d="M650 700 C 650 620, 660 570, 650 520 C 685 575, 690 630, 680 700 Z"/>
+    <path d="M700 700 C 705 625, 725 585, 740 545 C 745 600, 735 650, 725 700 Z"/>
+    <path d="M745 700 C 760 650, 790 615, 820 590 C 800 640, 785 670, 770 700 Z"/>
+    <path d="M565 700 C 545 660, 520 635, 490 615 C 530 630, 560 655, 590 700 Z"/>
+    <circle cx="560" cy="520" r="11"/>
+    <circle cx="672" cy="470" r="13"/>
+    <circle cx="760" cy="500" r="10"/>
+    <circle cx="830" cy="560" r="8"/>
+    <circle cx="500" cy="580" r="8"/>
+  </g>
+  <ellipse cx="680" cy="704" rx="170" ry="26" fill="none" stroke="#e8f6ff" stroke-width="12" opacity="0.8"/>
+  <!-- the rock, just about to hit -->
+  <ellipse cx="690" cy="610" rx="46" ry="34" fill="#4b4640" transform="rotate(-20 690 610)"/>
+  <ellipse cx="676" cy="598" rx="16" ry="9" fill="#8b847a" transform="rotate(-20 676 598)"/>
 </svg>

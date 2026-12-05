@@ -23,6 +23,8 @@ var pallet_sunk := false
 var _pallet_dip := 0.0
 var _noise_tex: NoiseTexture2D
 var _clock := 0.0
+var low_quality := false        # PerfGovernor: no shadows, half the trees
+var sun: DirectionalLight3D
 
 const QUARRY_HALF_WIDTH := 34.0
 const QUARRY_FAR := -95.0
@@ -65,6 +67,12 @@ func build(cliff: Dictionary) -> void:
 	add_child(fx)
 	birds = Birds.new()
 	add_child(birds)
+
+
+## Applies low_quality to what is already built (tree density changes on the next build).
+func apply_quality() -> void:
+	if sun != null and is_instance_valid(sun):
+		sun.shadow_enabled = not low_quality
 
 
 ## Surface height under xz: the ice top where there is ice, else the water.
@@ -155,10 +163,10 @@ func _add_environment(h: float, cliff: Dictionary) -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-38.0, 160.0, 0.0)
 	sun.light_energy = 1.25
-	sun.shadow_enabled = true
+	sun.shadow_enabled = not low_quality
 	sun.directional_shadow_max_distance = 120.0
 	add_child(sun)
 
@@ -361,6 +369,11 @@ func _add_lake_shores(h: float, winter: bool) -> void:
 
 ## Low-poly pines (one cone + trunk, scaled per tree) drawn as two MultiMeshes.
 func _trees(spots: Array[Transform3D], green: Color, snow: bool) -> void:
+	if low_quality:
+		var half: Array[Transform3D] = []
+		for i in range(0, spots.size(), 2):
+			half.append(spots[i])
+		spots = half
 	var cone := CylinderMesh.new()
 	cone.top_radius = 0.0
 	cone.bottom_radius = 0.38
