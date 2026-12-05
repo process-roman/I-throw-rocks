@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="RegionDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/cliff_def.gd" id="1_qddqg"]
+[ext_resource type="Resource" path="res://content/cliffs/diving_rock.tres" id="2_b2vhs"]
+[ext_resource type="Script" path="res://scripts/data/region_def.gd" id="3_blu6a"]
+[ext_resource type="Resource" path="res://content/cliffs/low_ledge.tres" id="3_qtdt0"]
+[ext_resource type="Resource" path="res://content/cliffs/quarry_wall.tres" id="4_u4j4t"]
+[ext_resource type="Resource" path="res://content/cliffs/the_lip.tres" id="5_gb40s"]
+[ext_resource type="Resource" path="res://content/cliffs/high_shelf.tres" id="6_am1lg"]
+
+[resource]
+script = ExtResource("3_blu6a")
+id = "quarry"
+name = "The Old Quarry"
+heights = "1.5–15 m"
+blurb = "Still, clear water and limestone ledges. Learn the throw."
+color = Color(0.55, 0.6, 0.45, 1)
+cliffs = Array[ExtResource("1_qddqg")]([ExtResource("2_b2vhs"), ExtResource("3_qtdt0"), ExtResource("4_u4j4t"), ExtResource("5_gb40s"), ExtResource("6_am1lg")])

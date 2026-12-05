@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="RockDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/rock_def.gd" id="1_pos80"]
+
+[resource]
+script = ExtResource("1_pos80")
+id = "granite"
+name = "Granite cobble"
+blurb = "Round and reliable."
+mass = 2.0
+size = 0.13
+curve = 0.6
+skip = 0.3

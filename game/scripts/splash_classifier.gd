@@ -9,7 +9,7 @@ const KINDS: Array[String] = ["Rip", "Kerplunk", "Crown", "Column", "Double Crow
 const COLORS := {
 	"Rip": Color(0.55, 0.95, 1.0), "Kerplunk": Color(0.85, 0.85, 0.85), "Crown": Color(1.0, 1.0, 1.0),
 	"Column": Color(0.75, 0.9, 1.0), "Double Crown": Color(1.0, 0.85, 0.4), "Bellyflop": Color(1.0, 0.6, 0.5),
-	"Punch-through": Color(0.7, 0.9, 1.0), "Ice skitter": Color(0.8, 0.95, 1.0),
+	"Punch-through": Color(0.7, 0.9, 1.0), "Ice skitter": Color(0.8, 0.95, 1.0), "Thunk": Color(1.0, 0.8, 0.55),
 }
 ## Splash height (m) per cube root of impact energy (J).
 const HEIGHT_K := {
@@ -33,9 +33,13 @@ static func classify(speed: float, entry: float, rock: Dictionary, tumble: float
 	var flat: float = rock.get("flat", 1.0)
 	var energy := 0.5 * mass * speed * speed
 	var kind := "Crown"
+	# sleek rocks (obsidian) slip in cleanly: a Rip forgives more angle and wobble
+	var sleek: bool = rock.get("special", "") == "sleek"
+	var rip_entry := RIP_MAX_ENTRY * (2.0 if sleek else 1.0)
+	var rip_tumble := RIP_MAX_TUMBLE * (2.0 if sleek else 1.0)
 	if speed >= 8.0 and ((flat < 0.6 and entry >= 35.0 and speed >= 10.0) or entry >= 62.0):
 		kind = "Bellyflop"
-	elif entry <= RIP_MAX_ENTRY and tumble <= RIP_MAX_TUMBLE and speed >= RIP_MIN_SPEED:
+	elif entry <= rip_entry and tumble <= rip_tumble and speed >= RIP_MIN_SPEED:
 		kind = "Rip"
 	elif energy < KERPLUNK_MAX_ENERGY:
 		kind = "Kerplunk"

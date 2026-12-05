@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="CliffDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/goal_def.gd" id="1_5hh5r"]
+[ext_resource type="Script" path="res://scripts/data/cliff_def.gd" id="2_wvnv0"]
+
+[sub_resource type="Resource" id="Resource_gccyu"]
+script = ExtResource("1_5hh5r")
+kind = "pallet"
+text = "Sink the floating pallet"
+hint = "It takes weight: land rocks right on it. Boulders count most."
+
+[sub_resource type="Resource" id="Resource_62wli"]
+script = ExtResource("1_5hh5r")
+kind = "perfect"
+text = "Throw a perfect"
+hint = "The softest lob you can, but don't slow down as you let go: it drops steep into the near ring."
+
+[sub_resource type="Resource" id="Resource_tj3ba"]
+script = ExtResource("1_5hh5r")
+value = 35.0
+text = "Throw past 35 m"
+hint = "Full power and a clean release. A stronger Arm helps."
+
+[resource]
+script = ExtResource("2_wvnv0")
+id = "high_shelf"
+name = "High Shelf"
+height = 15.0
+postcard = "The top of the quarry. Someone left a pallet floating down there."
+wind = 0.8
+target_distance = 10.0
+pallet_distance = 18.0
+finale = true
+sky_top = Color(0.35, 0.55, 0.8, 1)
+sky_horizon = Color(0.88, 0.85, 0.76, 1)
+water_deep = Color(0.05, 0.24, 0.22, 1)
+water_shallow = Color(0.18, 0.46, 0.4, 1)
+rock_color = Color(0.66, 0.62, 0.55, 1)
+props = "quarry"
+goals = Array[ExtResource("1_5hh5r")]([SubResource("Resource_gccyu"), SubResource("Resource_62wli"), SubResource("Resource_tj3ba")])

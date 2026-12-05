@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="RockDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/rock_def.gd" id="1_o52a7"]
+
+[resource]
+script = ExtResource("1_o52a7")
+id = "sandstone"
+name = "Sandstone"
+blurb = "Crumbles into pieces on ice."
+mass = 1.6
+size = 0.14
+flat = 0.7
+vt = 38.0
+power_mult = 0.95
+skip = 0.2
+color = Color(0.8, 0.62, 0.42, 1)
+rarity = 0.8
+unlock_stars = 8
+special = "shatter"

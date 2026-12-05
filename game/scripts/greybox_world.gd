@@ -18,28 +18,48 @@ var fx: SplashFx
 var ice: IceSheet
 var birds: Birds
 var target_ring: MeshInstance3D
+var pallet: Node3D             # the High Shelf's floating pallet (null elsewhere)
+var pallet_sunk := false
+var _pallet_dip := 0.0
 var _noise_tex: NoiseTexture2D
+var _clock := 0.0
+
+const QUARRY_HALF_WIDTH := 34.0
+const QUARRY_FAR := -95.0
+const LAKE_FAR_SHORE := -230.0
 
 
+## cliff: CliffDef.world_dict() for career cliffs, or an entry of Cliffs.LIST (which has no look keys).
 func build(cliff: Dictionary) -> void:
 	for c in get_children():
 		c.queue_free()
 	grass.clear()
 	ice = null
+	pallet = null
+	pallet_sunk = false
 	var h: float = cliff["h"]
 	cliff_height = h
+	var props: String = cliff.get("props", "")
 	_noise_tex = _make_noise()
-	_add_environment(h)
-	_add_cliff(h)
+	_add_environment(h, cliff)
+	_add_cliff(h, cliff.get("rock_color", Color(0.52, 0.47, 0.42)))
 	_add_water(cliff)
 	if cliff["ice"]:
 		ice = IceSheet.new()
 		add_child(ice)
 		ice.build(int(h * 100.0) + 7, _noise_tex)
-	_add_buoys()
-	_add_far_shore()
+	match props:
+		"quarry":
+			_add_quarry(h, cliff.get("rock_color", Color(0.66, 0.62, 0.55)))
+			_add_buoys(75)
+		"pines":
+			_add_lake_shores(h, bool(cliff["ice"]))
+			_add_buoys(100)
+		_:
+			_add_buoys(150)
+			_add_far_shore()
 	_add_flag(h)
-	_add_grass(h)
+	_add_grass(h, props == "pines")
 	_add_target_ring()
 	fx = SplashFx.new()
 	add_child(fx)
@@ -113,13 +133,13 @@ func _box(size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
 	return mi
 
 
-func _add_environment(h: float) -> void:
+func _add_environment(h: float, cliff: Dictionary) -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.32, 0.52, 0.78)
-	sm.sky_horizon_color = Color(0.86, 0.84, 0.78)
+	sm.sky_top_color = cliff.get("sky_top", Color(0.32, 0.52, 0.78))
+	sm.sky_horizon_color = cliff.get("sky_horizon", Color(0.86, 0.84, 0.78))
 	sm.ground_horizon_color = Color(0.62, 0.62, 0.58)
 	sm.ground_bottom_color = Color(0.18, 0.24, 0.3)
 	sky.sky_material = sm
@@ -128,7 +148,7 @@ func _add_environment(h: float) -> void:
 	env.ambient_light_energy = 0.8
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.82, 0.86, 0.9)
+	env.fog_light_color = sm.sky_horizon_color.lerp(Color(0.82, 0.86, 0.9), 0.5)
 	# high cliffs look out over kilometres of water, so they need far thinner haze
 	env.fog_density = 0.0012 if h < 100.0 else 0.00018
 	env.fog_sky_affect = 0.2
@@ -143,9 +163,9 @@ func _add_environment(h: float) -> void:
 	add_child(sun)
 
 
-func _add_cliff(h: float) -> void:
+func _add_cliff(h: float, rock: Color) -> void:
 	var w := maxf(80.0, h * 1.5)
-	_box(Vector3(w, h + 10.0, 60.0), Vector3(0.0, (h + 10.0) * 0.5 - 10.0, 30.0), _mat(Color(0.52, 0.47, 0.42), 0.95, true, 0.06))
+	_box(Vector3(w, h + 10.0, 60.0), Vector3(0.0, (h + 10.0) * 0.5 - 10.0, 30.0), _mat(rock, 0.95, true, 0.06))
 	_box(Vector3(w, 0.1, 60.0), Vector3(0.0, h - 0.04, 30.0), _mat(Color(0.36, 0.46, 0.27), 1.0, true, 0.15))
 	# side walls so high cliffs read as a fjord / bay rather than a lone block
 	if h >= 30.0:
@@ -157,11 +177,11 @@ func _add_water(cliff: Dictionary) -> void:
 	water = WaterSurface.new()
 	var clear: bool = cliff["clear"]
 	if cliff["ice"]:
-		water.setup(0.0, 0.0, Color(0.02, 0.07, 0.10), Color(0.04, 0.12, 0.16))
+		water.setup(0.0, 0.0, cliff.get("water_deep", Color(0.02, 0.07, 0.10)), cliff.get("water_shallow", Color(0.04, 0.12, 0.16)))
 	elif clear:
-		water.setup(0.85, cliff["chop"], Color(0.05, 0.22, 0.24), Color(0.16, 0.42, 0.40))
+		water.setup(0.85, cliff["chop"], cliff.get("water_deep", Color(0.05, 0.22, 0.24)), cliff.get("water_shallow", Color(0.16, 0.42, 0.40)))
 	else:
-		water.setup(0.0, cliff["chop"], Color(0.04, 0.20, 0.28), Color(0.10, 0.36, 0.42))
+		water.setup(0.0, cliff["chop"], cliff.get("water_deep", Color(0.04, 0.20, 0.28)), cliff.get("water_shallow", Color(0.10, 0.36, 0.42)))
 	add_child(water)
 	if clear:
 		# a sandy bottom you can see through clear water, where sunk rocks stay
@@ -174,9 +194,11 @@ func _add_water(cliff: Dictionary) -> void:
 		add_child(bed)
 
 
-func _add_buoys() -> void:
+func _add_buoys(max_d: int) -> void:
 	var orange := _mat(Color(0.95, 0.45, 0.12), 0.6)
-	for d in [10, 20, 30, 40, 50, 75, 100, 150]:
+	for d: int in [10, 20, 30, 40, 50, 75, 100, 150]:
+		if d > max_d:
+			continue
 		for sx in [-1.0, 1.0]:
 			var mi := MeshInstance3D.new()
 			var c := CylinderMesh.new()
@@ -236,8 +258,8 @@ func _add_flag(h: float) -> void:
 	flag_droop.add_child(flag)
 
 
-func _add_grass(h: float) -> void:
-	var gm := _mat(Color(0.42, 0.58, 0.25), 1.0)
+func _add_grass(h: float, winter_ok: bool) -> void:
+	var gm := _mat(Color(0.42, 0.58, 0.25) if not winter_ok else Color(0.5, 0.55, 0.32), 1.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	for i in 18:
@@ -279,3 +301,157 @@ func update_wind_cues(w: WindModel, t: float) -> void:
 			continue
 		var amt := strength * 0.7 + sin(t * 5.0 + float(i) * 1.7) * 0.12 * strength
 		g.basis = Basis(Vector3.UP.cross(d).normalized(), amt)
+
+
+# ---------------------------------------------------------------- regions: props
+
+## The Old Quarry: a pond walled in by cut limestone, with stepped ledges and loose blocks.
+func _add_quarry(h: float, stone: Color) -> void:
+	var m := _mat(stone, 0.95, true, 0.05)
+	var dark := _mat(stone.darkened(0.15), 0.95, true, 0.07)
+	var wall_h := h + 6.0
+	for sx in [-1.0, 1.0]:
+		# side walls, stepped back in two tiers
+		_box(Vector3(14.0, wall_h + 4.0, -QUARRY_FAR + 20.0), Vector3(sx * (QUARRY_HALF_WIDTH + 7.0), (wall_h + 4.0) * 0.5 - 4.0, QUARRY_FAR * 0.5 + 10.0), m)
+		_box(Vector3(10.0, wall_h * 0.45, -QUARRY_FAR), Vector3(sx * (QUARRY_HALF_WIDTH - 2.0), wall_h * 0.225 - 1.0, QUARRY_FAR * 0.5), dark)
+	_box(Vector3(QUARRY_HALF_WIDTH * 2.0 + 28.0, wall_h + 4.0, 14.0), Vector3(0.0, (wall_h + 4.0) * 0.5 - 4.0, QUARRY_FAR - 7.0), m)
+	_box(Vector3(QUARRY_HALF_WIDTH * 2.0, wall_h * 0.4, 8.0), Vector3(0.0, wall_h * 0.2 - 1.0, QUARRY_FAR + 2.0), dark)
+	# loose cut blocks at the water's edge
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31
+	for i in 16:
+		var sx := -1.0 if i % 2 == 0 else 1.0
+		var s := Vector3(rng.randf_range(1.5, 3.5), rng.randf_range(1.0, 2.5), rng.randf_range(1.5, 3.5))
+		var p := Vector3(sx * rng.randf_range(QUARRY_HALF_WIDTH - 9.0, QUARRY_HALF_WIDTH - 6.0), s.y * 0.5 - 0.6, rng.randf_range(QUARRY_FAR + 6.0, -8.0))
+		var blk := _box(s, p, m if i % 3 else dark)
+		blk.rotation.y = rng.randf_range(-0.4, 0.4)
+	# scrubby trees on the rim
+	var spots: Array[Transform3D] = []
+	for i in 22:
+		var sx := -1.0 if i % 2 == 0 else 1.0
+		var p := Vector3(sx * rng.randf_range(QUARRY_HALF_WIDTH + 2.0, QUARRY_HALF_WIDTH + 12.0), wall_h, rng.randf_range(QUARRY_FAR, 10.0))
+		spots.append(Transform3D(Basis.from_scale(Vector3.ONE * rng.randf_range(2.5, 4.5)), p))
+	_trees(spots, Color(0.28, 0.42, 0.22), false)
+
+
+## Lake Country: pine-covered shores close around the lake, pines behind you on the bluff.
+func _add_lake_shores(h: float, winter: bool) -> void:
+	var ground := _mat(Color(0.86, 0.88, 0.9) if winter else Color(0.33, 0.4, 0.28), 1.0, true, 0.02)
+	_box(Vector3(900.0, 16.0, 60.0), Vector3(0.0, 2.0, LAKE_FAR_SHORE - 30.0), ground)
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(60.0, 14.0, -LAKE_FAR_SHORE + 60.0), Vector3(sx * 110.0, 1.0, LAKE_FAR_SHORE * 0.5 + 20.0), ground)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 47
+	var spots: Array[Transform3D] = []
+	for i in 140:
+		var p := Vector3(rng.randf_range(-300.0, 300.0), 10.0, LAKE_FAR_SHORE - rng.randf_range(2.0, 55.0))
+		spots.append(Transform3D(Basis.from_scale(Vector3.ONE * rng.randf_range(6.0, 12.0)), p))
+	for i in 70:
+		var sx := -1.0 if i % 2 == 0 else 1.0
+		var p := Vector3(sx * rng.randf_range(82.0, 135.0), 8.0, rng.randf_range(LAKE_FAR_SHORE, -10.0))
+		spots.append(Transform3D(Basis.from_scale(Vector3.ONE * rng.randf_range(5.0, 10.0)), p))
+	for i in 26:
+		# on the bluff, behind and beside the thrower but never in front of the camera
+		var p := Vector3(rng.randf_range(-36.0, 36.0), h, rng.randf_range(5.0, 40.0))
+		if absf(p.x) < 6.0:
+			p.x += 8.0 * signf(p.x + 0.01)
+		spots.append(Transform3D(Basis.from_scale(Vector3.ONE * rng.randf_range(2.5, 5.0)), p))
+	_trees(spots, Color(0.14, 0.27, 0.2), winter)
+
+
+## Low-poly pines (one cone + trunk, scaled per tree) drawn as two MultiMeshes.
+func _trees(spots: Array[Transform3D], green: Color, snow: bool) -> void:
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 0.38
+	cone.height = 1.0
+	cone.radial_segments = 7
+	cone.rings = 1
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.05
+	trunk.bottom_radius = 0.07
+	trunk.height = 0.35
+	trunk.radial_segments = 5
+	trunk.rings = 1
+	var leaf := _mat(green.lerp(Color(0.85, 0.9, 0.92), 0.35) if snow else green, 1.0)
+	var bark := _mat(Color(0.3, 0.22, 0.16), 1.0)
+	for part in [[cone, leaf, 0.85], [trunk, bark, 0.17]]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = part[0]
+		mm.instance_count = spots.size()
+		for i in spots.size():
+			var t := spots[i]
+			mm.set_instance_transform(i, t.translated_local(Vector3(0.0, part[2], 0.0)))
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = part[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+
+# ---------------------------------------------------------------- the pallet (Old Quarry finale)
+
+## A wooden pallet floating at pos. Sunk = already on the bottom (the goal was done on an earlier visit).
+func set_pallet(pos: Vector3, sunk: bool) -> void:
+	pallet = Node3D.new()
+	add_child(pallet)
+	var wood := _mat(Color(0.62, 0.48, 0.3), 0.9, true, 0.4)
+	var dark := _mat(Color(0.45, 0.34, 0.22), 0.9)
+	for i in 5:
+		var b := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.6, 0.04, 0.22)
+		b.mesh = bm
+		b.position = Vector3(0.0, 0.1, -0.56 + float(i) * 0.28)
+		b.material_override = wood
+		pallet.add_child(b)
+	for i in 3:
+		var r := MeshInstance3D.new()
+		var rm := BoxMesh.new()
+		rm.size = Vector3(0.12, 0.1, 1.36)
+		r.mesh = rm
+		r.position = Vector3(-0.7 + float(i) * 0.7, 0.03, 0.0)
+		r.material_override = dark
+		pallet.add_child(r)
+	pallet.rotation.y = 0.35
+	pallet_sunk = sunk
+	_pallet_dip = 0.0
+	pallet.position = Vector3(pos.x, -Cliffs.BOTTOM_DEPTH + 0.05 if sunk else 0.0, pos.z)
+	if sunk:
+		pallet.rotation.z = 0.12
+
+
+## A rock lands on the pallet: it stays there and the pallet rides lower in the water (load 0..1).
+func load_pallet(rock_node: Node3D, local_pos: Vector3, load: float) -> void:
+	if pallet == null:
+		return
+	pallet.add_child(rock_node)
+	rock_node.position = local_pos
+	_pallet_dip = clampf(load, 0.0, 1.0) * 0.12
+	pallet.position.y -= 0.12   # a jolt; _process eases it back to its new float line
+
+
+## Too much weight: the pallet tips and goes down to the bottom with its rocks.
+func sink_pallet() -> void:
+	if pallet == null or pallet_sunk:
+		return
+	pallet_sunk = true
+	var tw := pallet.create_tween().set_parallel()
+	tw.tween_property(pallet, "position:y", -Cliffs.BOTTOM_DEPTH + 0.05, 3.0).set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(pallet, "rotation:z", 0.12, 2.0)
+	var p := pallet.position
+	for k in 5:
+		get_tree().create_timer(0.2 + 0.35 * float(k)).timeout.connect(func() -> void:
+			if is_instance_valid(fx):
+				fx.play("Kerplunk", p + Vector3(randf_range(-0.6, 0.6), 0.0, randf_range(-0.6, 0.6)), 0.3)
+			if is_instance_valid(water):
+				water.add_ripple(p, 0.3))
+
+
+func _process(delta: float) -> void:
+	_clock += delta
+	if pallet != null and not pallet_sunk:
+		var rest := -_pallet_dip + sin(_clock * 1.7) * 0.025
+		pallet.position.y = lerpf(pallet.position.y, rest, minf(delta * 3.0, 1.0))
+		pallet.rotation.x = sin(_clock * 1.3) * 0.02

@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="ContentIndex" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/region_def.gd" id="1_5c3sr"]
+[ext_resource type="Resource" path="res://content/regions/quarry.tres" id="2_2i2fo"]
+[ext_resource type="Resource" path="res://content/regions/lakes.tres" id="3_yrq52"]
+[ext_resource type="Script" path="res://scripts/data/rock_def.gd" id="4_sgtdo"]
+[ext_resource type="Resource" path="res://content/rocks/river.tres" id="5_aqjp3"]
+[ext_resource type="Resource" path="res://content/rocks/granite.tres" id="6_ajerd"]
+[ext_resource type="Resource" path="res://content/rocks/basalt.tres" id="7_ejeoc"]
+[ext_resource type="Resource" path="res://content/rocks/sandstone.tres" id="8_w1p2k"]
+[ext_resource type="Resource" path="res://content/rocks/pumice.tres" id="9_rb6pj"]
+[ext_resource type="Resource" path="res://content/rocks/obsidian.tres" id="10_jicqf"]
+[ext_resource type="Script" path="res://scripts/data/content_index.gd" id="11_qvlg2"]
+[ext_resource type="Script" path="res://scripts/data/upgrade_def.gd" id="12_higsx"]
+[ext_resource type="Resource" path="res://content/upgrades/arm.tres" id="13_xhcpb"]
+[ext_resource type="Resource" path="res://content/upgrades/grip.tres" id="14_uny46"]
+[ext_resource type="Resource" path="res://content/upgrades/eye.tres" id="15_40bta"]
+
+[resource]
+script = ExtResource("11_qvlg2")
+regions = Array[ExtResource("1_5c3sr")]([ExtResource("2_2i2fo"), ExtResource("3_yrq52")])
+rocks = Array[ExtResource("4_sgtdo")]([ExtResource("5_aqjp3"), ExtResource("6_ajerd"), ExtResource("7_ejeoc"), ExtResource("8_w1p2k"), ExtResource("9_rb6pj"), ExtResource("10_jicqf")])
+upgrades = Array[ExtResource("12_higsx")]([ExtResource("13_xhcpb"), ExtResource("14_uny46"), ExtResource("15_40bta")])

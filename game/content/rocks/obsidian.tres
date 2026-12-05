@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="RockDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/rock_def.gd" id="1_c2jt5"]
+
+[resource]
+script = ExtResource("1_c2jt5")
+id = "obsidian"
+name = "Obsidian"
+blurb = "Dense and glassy. Slips in so clean it can Rip from lower down."
+mass = 3.0
+flat = 0.8
+vt = 70.0
+curve = 0.35
+power_mult = 0.95
+skip = 0.2
+color = Color(0.08, 0.07, 0.1, 1)
+rarity = 0.25
+glint = true
+unlock_stars = 18
+special = "sleek"

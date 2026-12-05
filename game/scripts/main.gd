@@ -1,11 +1,13 @@
 extends Node3D
-## Cliff Rocks prototype, grey boxes: the core throw (Phase 1) and the impact moment (Phase 2).
+## Cliff Rocks, grey boxes: the core throw (Phase 1), the impact moment (Phase 2) and the career (Phase 3).
 ## Loop: pick a rock -> lean / wind up -> flick -> flight (maybe skips) -> impact (hit-stop, splash,
-## layered sound, shake, haptics, gulls) -> reaction (friend, score count-up) -> auto-replay -> next throw.
+## layered sound, shake, haptics, gulls) -> reaction (friend, score count-up, goals, pebbles) -> auto-replay
+## -> next throw. Career cliffs come from res://content; the old test cliffs (Cliffs.LIST) are the sandbox.
 
 const World := preload("res://scripts/greybox_world.gd")
 const ThrowCamera := preload("res://scripts/throw_camera.gd")
 const Hud := preload("res://scripts/hud.gd")
+const Menus := preload("res://scripts/menus.gd")
 const Preview := preload("res://scripts/trajectory_preview.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const IceSheet := preload("res://scripts/ice_sheet.gd")
@@ -31,14 +33,13 @@ const STAND_Z := 0.8
 const ELEVATION_DEG := 16.0
 const SIDEARM_ELEVATION_DEG := 2.0
 const SIDEARM_RELEASE := 0.6   # m above a low ledge for a crouched sidearm throw
-const MIN_SPEED := 6.0         # m/s at zero power
-const MAX_SPEED := 17.0        # m/s at full power (the Arm upgrade will raise this)
+const MIN_SPEED := 4.0         # m/s at zero power: a gentle lob
+const MAX_SPEED := 17.0        # m/s at full power, before the Arm upgrade
 const CLEAN_BONUS := 1.08
 const MAX_AIM_DEG := 25.0
 const BASE_WIND := 4.0         # m/s, scaled up on higher cliffs
 const HOLD_TIME := 0.25
 const SLOW_MO := 0.3
-const PREVIEW_FRACTION := 0.3  # the Eye upgrade will lengthen this
 const HAND_REST := Vector3(0.28, -0.30, -0.70)
 const HAND_COCKED := Vector3(0.40, -0.06, -0.25)
 
@@ -60,12 +61,17 @@ const REPLAY_TAIL := 1.8       # s after impact
 const ICE_DECEL := 1.2         # m/s², how fast a rock skittering on ice slows
 const MAX_REMEMBERED := 60
 
+var career: Career
+var career_mode := true        # false on the sandbox test cliffs
+var cliff_def: CliffDef        # the career cliff (null in the sandbox)
 var cliff_index := Cliffs.DEFAULT
 var cliff: Dictionary = Cliffs.LIST[Cliffs.DEFAULT]
 var cliff_height := 35.0
 var left_handed := false
 var assist_arc := false
-var show_debug := true
+var show_debug := false
+var haptics := true
+var menus: Menus
 
 var state: State = State.PICK
 var state_t := 0.0             # unscaled seconds in the current state
@@ -100,9 +106,10 @@ var result := {}               # the throw as it landed (splash, score, ...)
 var throws := 0
 var spits: Array[Dictionary] = []
 var target := Vector3.ZERO
-var journal := {}              # splash kind -> times seen this session
-var remembered := {}           # cliff index -> Array of {"key", "pos", "rot", "frozen", "node"}
+var remembered := {}           # cliff key -> Array of {"key", "pos", "rot", "frozen", "node"}
 var last_rest_node: Node3D
+var reported := false          # this throw's outcome has gone to the career
+var events := {}               # what the career made of it (goals, pebbles, unlocks)
 
 var hitstop_left := 0.0
 var impact_done := false
@@ -151,12 +158,28 @@ func _ready() -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.spit_pressed.connect(_spit)
-	hud.assist_toggled.connect(_set_assist)
-	hud.left_toggled.connect(_set_left_handed)
+	hud.menu_pressed.connect(_open_menu)
 	hud.cliff_pressed.connect(_next_cliff)
-	hud.debug_toggled.connect(_set_debug)
 	hud.next_pressed.connect(_new_round)
-	_set_cliff(cliff_index)
+	hud.offer_pressed.connect(_set_assist.bind(true))
+	career = Career.new()
+	menus = Menus.new()
+	add_child(menus)
+	menus.setup(career)
+	menus.travel.connect(func(id: String) -> void:
+		menus.close()
+		go_to_cliff(id))
+	menus.sandbox_pressed.connect(func() -> void:
+		menus.close()
+		_set_cliff(Cliffs.DEFAULT))
+	menus.setting_changed.connect(_apply_setting)
+	menus.bought.connect(func(_id: String) -> void: hud.set_pebbles(career.pebbles()))
+	menus.reset_done.connect(func() -> void:
+		remembered.clear()
+		go_to_cliff(career.current_cliff_id()))
+	for key in ["haptics", "left_handed", "assist", "debug", "sandbox"]:
+		_apply_setting(key, career.setting(key))
+	go_to_cliff(career.current_cliff_id())
 
 
 # ---------------------------------------------------------------- setup
@@ -181,35 +204,109 @@ func _style_rock(m: MeshInstance3D, key: String) -> void:
 	var sz: float = r["size"]
 	var fl: float = r["flat"]
 	m.scale = Vector3(sz, sz * fl, sz)
-	(m.material_override as StandardMaterial3D).albedo_color = r["color"]
+	var mat := m.material_override as StandardMaterial3D
+	mat.albedo_color = r["color"]
+	mat.roughness = 0.12 if r.get("glint", false) else 0.9   # obsidian is glassy
+	mat.emission_enabled = false
 
 
+## A sandbox test cliff (Cliffs.LIST): no goals, no pebbles, a random target ring every throw.
 func _set_cliff(i: int) -> void:
+	career_mode = false
+	cliff_def = null
 	cliff_index = i
 	cliff = Cliffs.LIST[i]
+	_enter_cliff()
+
+
+## A career cliff: its look, its fixed target ring, its goals; a new visit starts.
+func go_to_cliff(id: String) -> void:
+	var c := Content.cliff(id)
+	if c == null:
+		return
+	career_mode = true
+	cliff_def = c
+	cliff = c.world_dict()
+	career.begin_visit(id)
+	_enter_cliff()
+
+
+func _enter_cliff() -> void:
 	cliff_height = cliff["h"]
 	world.build(cliff)
-	hud.set_cliff_label(cliff["name"], cliff_height)
+	hud.set_place(cliff["name"], cliff_height)
+	hud.set_sandbox(not career_mode)
+	hud.clear_offer()
+	hud.set_pebbles(career.pebbles())
+	if career_mode and cliff_def.pallet_distance > 0.0:
+		var sunk := false
+		for i in cliff_def.goals.size():
+			if cliff_def.goals[i].kind == "pallet" and career.stars_of(cliff_def.id)[i]:
+				sunk = true
+		world.set_pallet(_pallet_pos(), sunk)
+	_refresh_goals()
 	_respawn_remembered()
 	_new_round()
 
 
+func _pallet_pos() -> Vector3:
+	return Vector3(0.0, 0.0, -cliff_def.pallet_distance)
+
+
+func _refresh_goals() -> void:
+	if not career_mode:
+		hud.set_goals([], [])
+		return
+	var stars := career.stars_of(cliff_def.id)
+	var goals: Array = []
+	for i in cliff_def.goals.size():
+		var g := cliff_def.goals[i]
+		goals.append({"text": g.text, "done": stars[i], "progress": GoalCheck.progress(g, career.visit)})
+	hud.set_goals(stars, goals)
+
+
 func _next_cliff() -> void:
+	if career_mode:
+		return
 	_set_cliff((cliff_index + 1) % Cliffs.LIST.size())
+
+
+func _cliff_key() -> String:
+	return cliff_def.id if career_mode else "sandbox:%d" % cliff_index
+
+
+func _open_menu() -> void:
+	menus.open("Map", cliff_def.id if career_mode else "")
+
+
+func _apply_setting(key: String, value: Variant) -> void:
+	match key:
+		"haptics":
+			haptics = bool(value)
+		"left_handed":
+			left_handed = bool(value)
+		"assist":
+			_set_assist(bool(value))
+		"debug":
+			_set_debug(bool(value))
+		"sandbox":
+			if not value and not career_mode:
+				go_to_cliff(career.current_cliff_id())
 
 
 func _set_assist(on: bool) -> void:
 	assist_arc = on
-	hud.set_assist(on)
+	if bool(career.setting("assist")) != on:
+		career.set_setting("assist", on)
+	if on:
+		hud.clear_offer()
 	_update_preview()
-
-
-func _set_left_handed(on: bool) -> void:
-	left_handed = on
 
 
 func _set_debug(on: bool) -> void:
 	show_debug = on
+	if bool(career.setting("debug")) != on:
+		career.set_setting("debug", on)
 	hud.set_debug_visible(on)
 
 
@@ -224,17 +321,24 @@ func _new_round() -> void:
 	for f in feet:
 		(f["node"] as Node).queue_free()
 	feet.clear()
-	var keys: Array = RockTypes.ROCKS.keys()
+	var keys := _pick_feet(r)
 	for i in 3:
-		var key: String = keys[r.randi_range(0, keys.size() - 1)]
+		var key: String = keys[i]
 		var m := _rock_mesh()
 		_style_rock(m, key)
 		var rd: Dictionary = RockTypes.ROCKS[key]
 		m.position = Vector3((i - 1) * 0.45, cliff_height + float(rd["size"]) * float(rd["flat"]), STAND_Z - 0.4)
 		m.visible = true
 		add_child(m)
-		feet.append({"key": key, "node": m})
-	_place_target(r)
+		feet.append({"key": key, "node": m, "glint": bool(rd.get("glint", false))})
+	if career_mode:
+		target = Vector3(cliff_def.target_x, 0.0, -cliff_def.target_distance)
+		world.set_target(target, TARGET_RADIUS)
+	else:
+		_place_target(r)
+	reported = false
+	events = {}
+	_refresh_goals()
 	var depth := clampf(cliff_height * 0.5 + 40.0, 40.0, 160.0)
 	world.birds.spawn(r, 7, Rect2(-20.0, -depth, 40.0, depth - 10.0), world.surface_y(Vector2(0.0, -20.0)))
 	hand_rock.visible = false
@@ -250,7 +354,43 @@ func _new_round() -> void:
 	_set_state(State.PICK)
 
 
-## The target ring sits where a calm throw of random power would land, so it's always reachable.
+## Three rocks at your feet, weighted by rarity, different types where possible. Career: only unlocked
+## rocks; a skipping ledge always offers a river stone.
+func _pick_feet(r: RandomNumberGenerator) -> Array[String]:
+	var pool: Array[RockDef] = career.unlocked_rocks() if career_mode else Content.data().rocks
+	var out: Array[String] = []
+	var left: Array[RockDef] = pool.duplicate()
+	if _sidearm():
+		for rd in left:
+			if rd.id == "river":
+				out.append("river")
+				left.erase(rd)
+				break
+	while out.size() < 3:
+		if left.is_empty():
+			left = pool.duplicate()
+		var total := 0.0
+		for rd in left:
+			total += rd.rarity
+		var x := r.randf() * total
+		var pick := left[left.size() - 1]
+		for rd in left:
+			x -= rd.rarity
+			if x <= 0.0:
+				pick = rd
+				break
+		out.append(pick.id)
+		left.erase(pick)
+	# shuffle so the guaranteed stone isn't always on the left
+	for i in range(out.size() - 1, 0, -1):
+		var j := r.randi_range(0, i)
+		var t := out[i]
+		out[i] = out[j]
+		out[j] = t
+	return out
+
+
+## Sandbox: the target ring sits where a calm throw of random power would land, so it's always reachable.
 func _place_target(r: RandomNumberGenerator) -> void:
 	var rock: Dictionary = RockTypes.ROCKS["granite"]
 	var aim := r.randf_range(-0.35, 0.35) * MAX_AIM_DEG
@@ -294,6 +434,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_set_debug(not show_debug)
 			KEY_C:
 				_next_cliff()
+			KEY_M, KEY_ESCAPE:
+				if menus.visible:
+					menus.close()
+				else:
+					_open_menu()
 			KEY_S:
 				_spit()
 			KEY_A:
@@ -408,8 +553,10 @@ func _throw_dir(aim_deg: float) -> Vector3:
 	return Vector3(sin(yaw) * cos(elev), sin(elev), -cos(yaw) * cos(elev))
 
 
+## The Arm upgrade raises the top speed.
 func _speed_for(power: float, rock: Dictionary, clean: bool) -> float:
-	var s := lerpf(MIN_SPEED, MAX_SPEED, pow(clampf(power, 0.0, 1.0), 0.85)) * float(rock.get("power_mult", 1.0))
+	var top := MAX_SPEED + career.arm_bonus()
+	var s := lerpf(MIN_SPEED, top, pow(clampf(power, 0.0, 1.0), 0.85)) * float(rock.get("power_mult", 1.0))
 	return s * CLEAN_BONUS if clean else s
 
 
@@ -417,7 +564,9 @@ func _throw(r: Dictionary) -> void:
 	var rock: Dictionary = RockTypes.ROCKS[rock_key]
 	var clean: bool = r["clean"]
 	var speed := _speed_for(float(r["power"]), rock, clean)
-	var aim_deg: float = float(r["aim"]) * MAX_AIM_DEG
+	# a full-power throw wobbles off line a little; the Grip upgrade steadies it
+	var wobble := rng.randf_range(-1.0, 1.0) * Career.BASE_WOBBLE_DEG * pow(float(r["power"]), 3.0) * career.grip_factor()
+	var aim_deg: float = float(r["aim"]) * MAX_AIM_DEG + wobble
 	var spin: float = r["spin"]
 	flight = RockFlight.simulate(_release_point(), _throw_dir(aim_deg) * speed, rock, wind, spin, 0.0, 40.0, not bool(cliff["ice"]))
 	flight_t = 0.0
@@ -511,8 +660,116 @@ func _step_impact(delta: float, raw: float) -> void:
 			_impact_effects()
 	else:
 		_step_slide(delta)
+		if not sliding and not reported:
+			_report()
 		_reaction()
 	_pose_impact()
+
+
+## The throw has fully landed (any skitter is over): journal and records, then goals and pebbles.
+func _report() -> void:
+	reported = true
+	career.record(result)
+	if not career_mode:
+		career.save()
+		return
+	events = career.on_throw(result)
+	var gained: int = events["pebbles"]
+	hud.set_pebbles(career.pebbles(), gained)
+	var stars := career.stars_of(cliff_def.id)
+	for i: int in events["goals"]:
+		hud.toast("★  %s" % cliff_def.goals[i].text)
+	if not events["goals"].is_empty():
+		sfx.play("chime", -7.0, 1.3, "Sfx", 0.15)
+		_vibrate(30, 0.6)
+	if events["first_clear"]:
+		hud.toast("%s cleared!  ★★★" % cliff_def.name)
+		if cliff_def.finale:
+			hud.toast("%s complete!" % Content.region_of(cliff_def.id).name, Color(1.0, 0.95, 0.7))
+	for u: String in events["unlocked"]:
+		hud.toast(u, Color(0.7, 0.95, 1.0))
+	if int(events["finale_goal"]) >= 0 and bool(cliff["ice"]):
+		_shatter_lake()
+	if events["hint"] != "":
+		friend_line = {"text": "Try this: %s" % events["hint"], "mood": 1}
+		if friend_said:
+			hud.say(Friend.NAME, friend_line["text"])
+		if not assist_arc:
+			hud.offer("Show the arc")
+	_refresh_goals()
+	if stars.count(true) == 3 and not events["goals"].is_empty():
+		_suggest_next()
+
+
+## After the last star on a cliff, the friend points at the next one.
+func _suggest_next() -> void:
+	var all := Content.all_cliffs()
+	for i in all.size():
+		if all[i].id == cliff_def.id and i + 1 < all.size() and career.cliff_unlocked(all[i + 1].id):
+			friend_line = {"text": "That's this one done. %s next? It's on the map." % all[i + 1].name, "mood": 2}
+			return
+
+
+## Lake Country finale: the whole lake goes, crack by crack.
+func _shatter_lake() -> void:
+	hud.toast("THE LAKE SHATTERED!", Color(0.75, 0.95, 1.0))
+	for k in 8:
+		get_tree().create_timer(0.3 + 0.32 * float(k)).timeout.connect(func() -> void:
+			if world.ice == null:
+				return
+			var p := Vector3(target.x + rng.randf_range(-20.0, 20.0), IceSheet.TOP, target.z + rng.randf_range(-22.0, 22.0))
+			world.ice.hit(p, 3000.0)
+			world.fx.play("Punch-through", p, 2.5)
+			world.water.add_ripple(p, 0.8)
+			sfx.play("boom", -3.0, rng.randf_range(0.65, 0.85))
+			sfx.play("crack", -6.0, rng.randf_range(0.8, 1.0))
+			cam.shake(0.5)
+			_vibrate(40, 0.8)
+			_sink_frozen_over_holes())
+
+
+## Sandstone breaks apart on ice: two pieces fly on and hit it again. Returns true if a piece punched through.
+func _shatter(pos: Vector3, energy: float) -> bool:
+	var fwd := Vector3(flight.impact_vel.x, 0.0, flight.impact_vel.z)
+	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
+	var side := Vector3(-fwd.z, 0.0, fwd.x)
+	var punched := false
+	for s in [-1.0, 1.0]:
+		var p: Vector3 = pos + fwd * rng.randf_range(1.6, 2.8) + side * s * rng.randf_range(1.2, 2.2)
+		var h := world.ice.hit(Vector3(p.x, IceSheet.TOP, p.z), energy * 0.7)
+		punched = punched or bool(h["punched"])
+		var bit := _rock_mesh()
+		_style_rock(bit, rock_key)
+		bit.scale *= 0.5
+		bit.visible = true
+		remembered_root.add_child(bit)
+		bit.position = Vector3(pos.x, IceSheet.TOP + 0.1, pos.z)
+		var tw := bit.create_tween()
+		tw.tween_property(bit, "position", Vector3(p.x, IceSheet.TOP + 0.05, p.z), 0.3).set_ease(Tween.EASE_OUT)
+		tw.tween_interval(3.0)
+		tw.tween_callback(bit.queue_free)
+	world.fx.play("Ice dust", pos, 0.4)
+	sfx.play("crack", -4.0, 0.8)
+	return punched
+
+
+## Pumice floats: it goes under, pops back up and bobs on the surface.
+func _float_up(pos: Vector3) -> void:
+	var m := _rock_mesh()
+	_style_rock(m, rock_key)
+	m.visible = true
+	remembered_root.add_child(m)
+	m.position = Vector3(pos.x, -0.8, pos.z)
+	var rest := float(RockTypes.ROCKS[rock_key]["size"]) * 0.3
+	var tw := m.create_tween()
+	tw.tween_interval(0.5)
+	tw.tween_property(m, "position:y", rest, 0.9).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_callback(func() -> void:
+		sfx.play("plip", -10.0, 1.3)
+		world.water.add_ripple(m.position, 0.25)
+		var bob := m.create_tween().set_loops()
+		bob.tween_property(m, "position:y", rest - 0.04, 1.1).set_trans(Tween.TRANS_SINE)
+		bob.tween_property(m, "position:y", rest, 1.1).set_trans(Tween.TRANS_SINE))
 
 
 func _impact_effects() -> void:
@@ -525,17 +782,49 @@ func _impact_effects() -> void:
 	var entry := flight.entry_angle_deg()
 	var tumble := SplashClassifier.tumble_of(float(last["spin"]), float(last["ratio"]))
 	var energy := 0.5 * mass * speed * speed
+	var special: String = rock.get("special", "")
 	var kind := ""
 	var height := 0.0
 	var cracks := 0
+	var cells := 0
+	var on_pallet := false
 	fell_in = false
 	sliding = false
 	slide_time = 0.0
 	slide_stop_t = 0.0
 	last_rest_node = null
-	if bool(cliff["ice"]) and not world.ice.is_open(xz):
-		var hit := world.ice.hit(pos, energy)
+	if world.pallet != null and not world.pallet_sunk \
+			and Vector2(pos.x - world.pallet.position.x, pos.z - world.pallet.position.z).length() <= Career.PALLET_HIT_RADIUS:
+		# the High Shelf pallet: the rock lands on the boards and stays there
+		on_pallet = true
+		kind = "Thunk"
+		height = 0.5
+		world.fx.play("Kerplunk", pos, 0.5)
+		world.water.add_ripple(world.pallet.position, 0.5)
+		sfx.play("smack", -3.0, rng.randf_range(0.6, 0.7))
+		sfx.play("thunk", -2.0, rng.randf_range(0.75, 0.85))
+		flying_rock.visible = false
+		var sunk := career.load_pallet(mass) if career_mode else false
+		var on := _rock_mesh()
+		_style_rock(on, rock_key)
+		on.visible = true
+		var local := world.pallet.to_local(pos)
+		world.load_pallet(on, Vector3(clampf(local.x, -0.7, 0.7), 0.12 + float(rock["size"]) * float(rock["flat"]), clampf(local.z, -0.6, 0.6)),
+			float(career.visit.get("pallet_kg", 0.0)) / Career.PALLET_SINK_KG)
+		if sunk:
+			world.sink_pallet()
+			sfx.play("bloop", -2.0, 0.6, "Sfx", 0.4)
+			sfx.play("body", -6.0, 0.5, "Sfx", 0.5)
+			hud.toast("THE PALLET SANK!", Color(1.0, 0.8, 0.55))
+	elif bool(cliff["ice"]) and not world.ice.is_open(xz):
+		var before := world.ice.broken_count()
+		var e_down := 0.5 * mass * flight.impact_vel.y * flight.impact_vel.y
+		var hit := world.ice.hit(pos, e_down)
 		cracks = hit["cracks"]
+		if special == "shatter":
+			# sandstone breaks apart on the ice: the pieces fly on and hit it again
+			hit["punched"] = _shatter(pos, e_down) or bool(hit["punched"])
+		cells = world.ice.broken_count() - before
 		if hit["punched"]:
 			kind = "Punch-through"
 			height = pow(energy, 1.0 / 3.0) * 0.3
@@ -555,10 +844,13 @@ func _impact_effects() -> void:
 		world.fx.play(kind, pos, height, flight.impact_vel)
 		world.water.add_ripple(pos, clampf(0.35 + height * 0.18, 0.3, 1.6))
 		flying_rock.visible = false
-		if cliff["clear"]:
+		if special == "float":
+			_float_up(pos)
+		elif cliff["clear"]:
 			_remember(pos, false)
 	var echo := 2.0 * (absf(pos.z) + cliff_height * 0.5) / 343.0 + 0.45 if cliff_height >= 8.0 else 0.0
-	sfx.impact(kind, energy, mass, echo)
+	if not on_pallet:
+		sfx.impact(kind, energy, mass, echo)
 	var e01 := clampf(log(maxf(energy, 1.0)) / log(10.0) / 4.0, 0.0, 1.0)
 	cam.shake(0.1 if kind == "Rip" else clampf(0.25 + e01 * 0.9 + mass * 0.05, 0.2, 1.0))
 	_vibrate(int(25.0 + mass * 10.0 + e01 * 60.0), clampf(0.4 + e01 * 0.6, 0.3, 1.0))
@@ -566,9 +858,8 @@ func _impact_effects() -> void:
 
 	var skips := flight.skips.size()
 	var on_target := Vector2(pos.x - target.x, pos.z - target.z).length() <= TARGET_RADIUS
-	var perfect := ThrowScore.is_perfect(bool(last["clean"]), entry, on_target, skips, kind)
-	var new_kind := not journal.has(kind)
-	journal[kind] = int(journal.get(kind, 0)) + 1
+	var perfect := ThrowScore.is_perfect(bool(last["clean"]), entry, on_target, skips, kind) and not on_pallet
+	var new_kind: bool = kind in Career.JOURNAL_KINDS and not career.data["journal"].has(kind)
 	if perfect:
 		world.water.add_ripple(pos, 1.4, true)
 		world.fx.play("Gold", pos, 1.0)
@@ -578,7 +869,8 @@ func _impact_effects() -> void:
 		hud.flash("New splash: %s" % kind, Color(0.7, 0.95, 1.0))
 	result = {"kind": kind, "height": height, "energy": energy, "speed": speed, "entry": entry, "tumble": tumble,
 		"fall": flight.duration, "skips": skips, "clean": last["clean"], "on_target": on_target, "perfect": perfect,
-		"new_kind": new_kind, "pos": pos, "cracks": cracks}
+		"new_kind": new_kind, "pos": pos, "cracks": cracks, "cells": cells, "distance": maxf(-pos.z, 0.0), "slide": 0.0,
+		"rock": rock_key, "pallet": on_pallet}
 	var sc := ThrowScore.compute(result)
 	score_total = sc["total"]
 	result["score"] = score_total
@@ -587,6 +879,8 @@ func _impact_effects() -> void:
 		lines.append("%s  +%d" % [p[0], p[1]])
 	score_parts_text = "   ".join(lines)
 	friend_line = Friend.react(result, rng)
+	if on_pallet and world.pallet_sunk:
+		friend_line = {"text": "IT'S GOING DOWN! The pallet's gone!", "mood": 3}
 	hud.show_splash(kind.to_upper(), SplashClassifier.COLORS.get(kind, Color.WHITE))
 	var detail := "%.1f m out  ·  %.2f s of free fall\nentry %d°  ·  %d km/h" % [-pos.z, flight.duration, int(entry), int(speed * 3.6)]
 	if height > 0.3:
@@ -660,6 +954,7 @@ func _step_slide(delta: float) -> void:
 		sliding = false
 		fell_in = true
 		slide_stop_t = slide_t
+		result["slide"] = slide_from.distance_to(p)
 		flying_rock.visible = false
 		world.fx.play("Kerplunk", p, 0.6)
 		world.water.add_ripple(p, 0.4)
@@ -667,6 +962,7 @@ func _step_slide(delta: float) -> void:
 	elif slide_t >= slide_time:
 		sliding = false
 		slide_stop_t = slide_time
+		result["slide"] = slide_from.distance_to(p)
 		flying_rock.visible = false
 		_remember(p, true)
 
@@ -682,13 +978,14 @@ func _remember(pos: Vector3, frozen: bool) -> void:
 		e["pos"] = Vector3(pos.x, IceSheet.TOP + rest_y * 0.5, pos.z)
 	else:
 		e["pos"] = Vector3(pos.x + rng.randf_range(-0.4, 0.4), -Cliffs.BOTTOM_DEPTH + rest_y, pos.z + rng.randf_range(-0.4, 0.4))
-	var list: Array = remembered.get(cliff_index, [])
+	var list: Array = _remembered_list()
 	list.append(e)
 	while list.size() > MAX_REMEMBERED:
 		var old: Dictionary = list.pop_front()
 		if old.get("node") != null and is_instance_valid(old["node"]):
 			(old["node"] as Node).queue_free()
-	remembered[cliff_index] = list
+	remembered[_cliff_key()] = list
+	career.set_remembered(_cliff_key(), list)
 	var node := _spawn_remembered(e)
 	if not frozen:
 		# sink to the bottom, visible through the clear water
@@ -713,13 +1010,13 @@ func _respawn_remembered() -> void:
 	for c in remembered_root.get_children():
 		c.queue_free()
 	last_rest_node = null
-	for e: Dictionary in remembered.get(cliff_index, []):
+	for e: Dictionary in _remembered_list():
 		_spawn_remembered(e)
 
 
 ## Rocks frozen on the ice sink when the ice under them breaks.
 func _sink_frozen_over_holes() -> void:
-	var list: Array = remembered.get(cliff_index, [])
+	var list: Array = _remembered_list()
 	for i in range(list.size() - 1, -1, -1):
 		var e: Dictionary = list[i]
 		var p: Vector3 = e["pos"]
@@ -731,6 +1028,15 @@ func _sink_frozen_over_holes() -> void:
 			tw.tween_property(node, "position:y", -3.0, 2.0).set_ease(Tween.EASE_IN)
 			tw.tween_callback(node.queue_free)
 		list.remove_at(i)
+	career.set_remembered(_cliff_key(), list)
+
+
+## This cliff's remembered rocks, loaded from the save the first time.
+func _remembered_list() -> Array:
+	var k := _cliff_key()
+	if not remembered.has(k):
+		remembered[k] = career.remembered_of(k)
+	return remembered[k]
 
 
 # ---------------------------------------------------------------- replay
@@ -798,6 +1104,11 @@ func _replay_impact() -> void:
 	match kind:
 		"Ice skitter":
 			world.fx.play("Ice dust", pos, 0.3)
+		"Thunk":
+			world.fx.play("Kerplunk", pos, 0.4)
+			sfx.play("thunk", -4.0, 0.7)
+			cam.shake(0.2)
+			return
 		_:
 			world.fx.play(kind, pos, float(result["height"]), flight.impact_vel)
 			world.water.add_ripple(pos, clampf(0.35 + float(result["height"]) * 0.18, 0.3, 1.6), bool(result["perfect"]))
@@ -819,7 +1130,9 @@ func _pose_replay(p: Vector3) -> void:
 		0:
 			var look := ip + Vector3.UP * (0.8 + minf(float(result["height"]), 8.0) * 0.35)
 			if result["kind"] == "Ice skitter":
-				look = p
+				# a long skid would leave the stone a speck: travel along with it, low over the ice
+				cam.set_target(p - fwd * 7.0 + side * 5.0 + Vector3.UP * 1.4, p, 6.0, 50.0)
+				return
 			cam.set_target(ip - fwd * 9.0 + side * 7.0 + Vector3.UP * 1.2, look, 12.0, 50.0)
 		1:
 			cam.set_target(p + side * 8.0 - fwd * 2.0 + Vector3.UP * 2.0, p, 8.0, 50.0)
@@ -844,7 +1157,7 @@ func _update_preview() -> void:
 	if assist_arc:
 		preview.show_path(f, 1.0, _eye(), Color(1.0, 0.85, 0.3, 0.85))
 	else:
-		preview.show_path(f, PREVIEW_FRACTION, _eye(), Color(1.0, 1.0, 1.0, 0.45))
+		preview.show_path(f, career.eye_fraction(), _eye(), Color(1.0, 1.0, 1.0, 0.45))
 
 
 # ---------------------------------------------------------------- per frame
@@ -874,8 +1187,23 @@ func _process(delta: float) -> void:
 		State.REPLAY:
 			_step_replay(delta)
 	_update_spits(delta)
+	_glint()
 	if show_debug:
 		hud.set_debug(_debug_text())
+
+
+## A rare rock at your feet catches the light now and then.
+func _glint() -> void:
+	if state != State.PICK:
+		return
+	for f in feet:
+		if not f["glint"]:
+			continue
+		var mat := (f["node"] as MeshInstance3D).material_override as StandardMaterial3D
+		var pulse := pow(maxf(sin(clock * 2.6), 0.0), 12.0)
+		mat.emission_enabled = true
+		mat.emission = Color(0.85, 0.8, 1.0)
+		mat.emission_energy_multiplier = 0.15 + pulse * 2.5
 
 
 func _hand(cock: float) -> void:
@@ -980,7 +1308,7 @@ func _update_spits(delta: float) -> void:
 # ---------------------------------------------------------------- misc
 
 func _vibrate(ms: int, amplitude: float = -1.0) -> void:
-	if OS.has_feature("mobile"):
+	if haptics and OS.has_feature("mobile"):
 		Input.vibrate_handheld(ms, amplitude)
 
 
@@ -1000,7 +1328,7 @@ func _debug_text() -> String:
 		lines.append("%s  E %d J  entry %.1f°  tumble %.2f  splash %.1f m" % [
 			result["kind"], int(result["energy"]), result["entry"], result["tumble"], result["height"]])
 		lines.append("score %d%s%s   journal %d/%d" % [result["score"], "  ON TARGET" if result["on_target"] else "",
-			"  PERFECT" if result["perfect"] else "", journal.size(), SplashClassifier.KINDS.size() + 2])
+			"  PERFECT" if result["perfect"] else "", career.data["journal"].size(), Career.JOURNAL_KINDS.size()])
 	return "\n".join(lines)
 
 

@@ -11,6 +11,9 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	# never touch the player's own save
+	SaveGame.path = "user://test_save.json"
+	SaveGame.erase()
 	print("--- flight")
 	test_flight()
 	print("--- flick")
@@ -23,8 +26,17 @@ func _run() -> void:
 	test_ice()
 	print("--- wind")
 	test_wind()
+	print("--- content")
+	test_content()
+	print("--- save")
+	test_save()
+	print("--- goals and career")
+	test_career()
 	print("--- smoke (full game loop)")
 	await test_smoke()
+	print("--- smoke (career)")
+	await test_career_smoke()
+	SaveGame.erase()
 	print("\n%d checks, %d failed" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -324,3 +336,195 @@ func test_smoke() -> void:
 	check(main.spits.size() == 0, "spit is ignored mid-flight")
 	main.queue_free()
 	await process_frame
+
+
+# ------------------------------------------------------------------ content
+
+func test_content() -> void:
+	var idx := Content.data()
+	check(idx.regions.size() == 2, "two regions (%d)" % idx.regions.size())
+	var cliffs := Content.all_cliffs()
+	check(cliffs.size() == 10, "ten career cliffs (%d)" % cliffs.size())
+	var kinds := ["distance", "target", "splash_height", "splash_kind", "skips", "streak_clean", "fall_time", "punch",
+		"punch_target", "skitter", "ice_cells", "ice_cells_window", "pallet", "perfect"]
+	var ok := true
+	var ids := {}
+	for c in cliffs:
+		ok = ok and c.goals.size() == 3 and not ids.has(c.id)
+		ids[c.id] = true
+		for g in c.goals:
+			ok = ok and g.kind in kinds and g.text != "" and g.hint != ""
+			if g.kind == "splash_kind":
+				ok = ok and g.what in SplashClassifier.KINDS
+	check(ok, "every cliff has three known goals with text and a hint, and a unique id")
+	check(idx.regions[0].cliffs[-1].finale and idx.regions[1].cliffs[-1].finale, "each region ends in a finale")
+	check(Content.previous_cliff(cliffs[0].id) == "" and Content.previous_cliff(cliffs[1].id) == cliffs[0].id, "cliffs open in order")
+	check(RockTypes.ROCKS.size() == 6 and RockTypes.ROCKS.has("obsidian"), "six rocks load from the content files")
+	check(idx.upgrades.size() == 3 and idx.upgrades[0].max_level() == 5, "three upgrades with five levels each")
+	check(Content.cliff("lookout").resource_path == "res://content/cliffs/lookout.tres" and idx.rocks[0].resource_path.begins_with("res://content/rocks/"),
+		"the index uses the cliff and rock files themselves, not embedded copies")
+
+
+# ------------------------------------------------------------------ save
+
+func test_save() -> void:
+	SaveGame.erase()
+	var d := SaveGame.load_save()
+	check(int(d["pebbles"]) == 0 and d.has("settings") and d.has("journal"), "no save file gives a fresh save")
+	d["pebbles"] = 123
+	d["stars"]["diving_rock"] = [true, false, true]
+	check(SaveGame.write(d), "the save writes")
+	var back := SaveGame.load_save()
+	check(int(back["pebbles"]) == 123 and back["stars"]["diving_rock"] == [true, false, true], "and loads back the same")
+	d["pebbles"] = 456
+	SaveGame.write(d)
+	var f := FileAccess.open(SaveGame.path, FileAccess.WRITE)
+	f.store_string("{ torn write")
+	f.close()
+	check(int(SaveGame.load_save()["pebbles"]) == 123, "a corrupt save falls back to the backup")
+	f = FileAccess.open(SaveGame.path, FileAccess.WRITE)
+	f.store_string("{\"pebbles\": 7}")
+	f.close()
+	var old := SaveGame.load_save()
+	check(int(old["pebbles"]) == 7 and old["settings"].has("haptics") and old["upgrades"].has("eye"), "an older save gets the new keys")
+	SaveGame.erase()
+	check(not FileAccess.file_exists(SaveGame.path), "erase removes it")
+
+
+# ------------------------------------------------------------------ goals and career
+
+func test_career() -> void:
+	var c := Career.new(false)
+	c.autosave = false
+	var lakes := Content.data().regions[1]
+	check(c.total_stars() == 0 and not c.region_unlocked(lakes), "a new career has no stars and Lake Country is locked")
+	check(c.cliff_unlocked("diving_rock") and not c.cliff_unlocked("low_ledge"), "only the first cliff is open")
+	var rocks := c.unlocked_rocks().map(func(r: RockDef) -> String: return r.id)
+	check(rocks == ["river", "granite"], "you start with river stones and cobbles (%s)" % ", ".join(rocks))
+
+	c.begin_visit("diving_rock")
+	var ev := c.on_throw({"kind": "Crown", "distance": 16.0, "height": 2.0, "score": 200, "clean": true})
+	check(ev["goals"] == [0, 2], "one throw can meet two goals (%s)" % str(ev["goals"]))
+	check(int(ev["pebbles"]) == 3 + 5 + 80 and c.pebbles() == 88, "pebbles: throw + score + two goals (%d)" % ev["pebbles"])
+	check("New cliff: The Low Ledge" in ev["unlocked"], "a star opens the next cliff (%s)" % ", ".join(ev["unlocked"]))
+	c.on_throw({"kind": "Kerplunk", "distance": 3.0})
+	check(c.star_count("diving_rock") == 2, "completed goals stay completed")
+	ev = c.on_throw({"kind": "Crown", "on_target": true, "distance": 12.0, "new_kind": true})
+	check(ev["first_clear"] and int(ev["pebbles"]) == 3 + 40 + 25 + 60, "the third star pays the first-clear bonus (%d)" % ev["pebbles"])
+
+	c.begin_visit("quarry_wall")
+	var streak := []
+	for i in 3:
+		streak.append(c.on_throw({"kind": "Crown", "clean": true})["goals"])
+	check(streak[0].is_empty() and streak[1].is_empty() and streak[2] == [1], "three clean releases in a row earns the streak star")
+
+	var visit := {"cell_hist": [5, 0, 0, 3]}
+	var g := GoalDef.new()
+	g.kind = "ice_cells_window"
+	g.value = 8
+	g.window = 3
+	check(not GoalCheck.met(g, {}, visit), "cells outside the window don't count")
+	visit["cell_hist"] = [0, 3, 0, 5]
+	check(GoalCheck.met(g, {}, visit) and GoalCheck.progress(g, visit) == "8/8", "cells inside the window do")
+
+	c.begin_visit("high_shelf")
+	check(not c.load_pallet(2.0) and not c.load_pallet(2.0) and c.load_pallet(2.0), "the pallet sinks under 6 kg")
+	check(0 in c.on_throw({"kind": "Thunk", "pallet": true})["goals"], "sinking the pallet is the finale star")
+
+	c.begin_visit("the_lip")
+	var hint := ""
+	for i in Career.STUCK_THROWS:
+		hint = c.on_throw({"kind": "Kerplunk", "distance": 2.0})["hint"]
+	check(hint == Content.cliff("the_lip").goals[0].hint, "after %d throws with no star, the friend gives a hint" % Career.STUCK_THROWS)
+
+	c.data["pebbles"] = 10
+	check(not c.buy("arm") and c.pebbles() == 10, "you can't buy what you can't afford")
+	c.data["pebbles"] = 100
+	check(c.buy("arm") and c.upgrade_level("arm") == 1 and c.pebbles() == 40, "buying Arm costs 60 pebbles")
+	check(is_equal_approx(c.arm_bonus(), 1.1) and c.upgrade_effect("arm", 1) == "+1.1 m/s throw speed", "Arm 1 adds 1.1 m/s")
+	c.data["upgrades"]["grip"] = 5
+	c.data["upgrades"]["eye"] = 2
+	check(is_equal_approx(c.grip_factor(), 0.1) and is_equal_approx(c.eye_fraction(), 0.5), "Grip steadies the wobble, Eye lengthens the arc")
+	check(c.upgrade_cost("grip") == -1, "a maxed upgrade has no next cost")
+
+	for id in ["diving_rock", "low_ledge", "quarry_wall"]:
+		c.data["stars"][id] = [true, true, true]
+	check(c.total_stars() >= 9 and c.region_unlocked(lakes), "nine stars open Lake Country")
+	check("basalt" in c.unlocked_rocks().map(func(r: RockDef) -> String: return r.id), "stars unlock new rocks")
+	check(c.record({"kind": "Rip"}) and not c.record({"kind": "Rip"}), "the journal flags a splash only the first time")
+	c.set_setting("left_handed", true)
+	c.reset()
+	check(c.total_stars() == 0 and c.pebbles() == 0 and c.setting("left_handed") == true, "reset clears progress but keeps settings")
+
+
+# ------------------------------------------------------------------ career smoke
+
+func test_career_smoke() -> void:
+	SaveGame.erase()
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	for i in 5:
+		await process_frame
+	check(main.career_mode and main.cliff_def.id == "diving_rock", "a new game starts on Diving Rock")
+	var keys := {}
+	for f in main.feet:
+		keys[f["key"]] = true
+	check(keys.keys().all(func(k: String) -> bool: return k in ["river", "granite"]), "only unlocked rocks lie at your feet (%s)" % ", ".join(keys.keys()))
+	check(main.target.is_equal_approx(Vector3(0, 0, -12)), "the career target ring is fixed per cliff")
+	var res: Dictionary = await throw_and_wait(main, "granite")
+	check(res.has("back") and float(res["distance"]) > 15.0, "a full throw off Diving Rock goes %.1f m" % float(res.get("distance", 0.0)))
+	check(main.career.stars_of("diving_rock")[0], "and earns the distance star")
+	check(main.career.pebbles() > 0 and main.career.data["remembered"].get("diving_rock", []).size() >= 1, "pebbles paid; the sunk rock is remembered")
+	var disk := SaveGame.load_save()
+	check(int(disk["pebbles"]) == main.career.pebbles() and disk["stars"].has("diving_rock"), "progress is on disk right away")
+
+	main.go_to_cliff("high_shelf")
+	await process_frame
+	check(main.world.pallet != null and not main.world.pallet_sunk, "High Shelf has a floating pallet")
+	main.debug_pick_key("basalt")
+	var ps := stroke("accel")
+	main.debug_flick(ps, ps[-1].z)
+	var land: Vector3 = main.flight.impact_pos
+	main.world.pallet.position = Vector3(land.x, 0.0, land.z)   # put the pallet where this throw comes down
+	for i in 600:
+		await process_frame
+		if main.reported:
+			break
+	check(main.result.get("kind", "") == "Thunk" and main.world.pallet_sunk, "a 6 kg boulder on the pallet sinks it (%s)" % main.result.get("kind", "?"))
+	check(main.career.stars_of("high_shelf")[0], "sinking the pallet earns the Old Quarry finale star")
+	main.go_to_cliff("lookout")
+	await process_frame
+	check(main.world.ice != null and main.target.is_equal_approx(Vector3(0, 0, -32)), "The Lookout is frozen, with its ring at 32 m")
+	main.debug_pick_key("sandstone")
+	var s := stroke("accel")
+	main.debug_flick(s, s[-1].z)
+	for i in 600:
+		await process_frame
+		if main.reported:
+			break
+	check(main.reported and int(main.result.get("cells", 0)) >= 1, "sandstone shatters on the ice (%d cells)" % int(main.result.get("cells", 0)))
+	main._new_round()   # skip the replay
+	await process_frame
+	main.career.visit["cells"] = 29
+	var holes_before: int = main.world.ice.broken_count()
+	main.debug_pick_key("basalt")
+	s = stroke("accel")
+	main.debug_flick(s, s[-1].z)
+	for i in 400:
+		await process_frame
+		if main.reported:
+			break
+	for i in 240:
+		await process_frame
+	check(main.career.stars_of("lookout")[0] and int(main.events.get("finale_goal", -1)) == 0, "30 cells shatters the lake: the Lake Country finale star")
+	check(main.world.ice.broken_count() > holes_before + 25, "and the whole lake breaks up (%d holes)" % main.world.ice.broken_count())
+
+	for t in ["Map", "Journal", "Upgrades", "Settings"]:
+		main.menus.open(t, "lookout")
+		await process_frame
+		check(main.menus.visible and main.menus._content.get_child_count() > 2, "the %s tab builds" % t)
+	main.menus.close()
+	main.queue_free()
+	await process_frame
+	var again := Career.new()
+	check(again.stars_of("diving_rock")[0], "a fresh launch loads the stars back")

@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="RegionDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/cliff_def.gd" id="1_fydur"]
+[ext_resource type="Resource" path="res://content/cliffs/boathouse.tres" id="2_geegw"]
+[ext_resource type="Resource" path="res://content/cliffs/pine_point.tres" id="3_gvdya"]
+[ext_resource type="Script" path="res://scripts/data/region_def.gd" id="3_r8gew"]
+[ext_resource type="Resource" path="res://content/cliffs/echo_crag.tres" id="4_kxeal"]
+[ext_resource type="Resource" path="res://content/cliffs/frozen_bay.tres" id="5_i6u3g"]
+[ext_resource type="Resource" path="res://content/cliffs/lookout.tres" id="6_lsoiu"]
+
+[resource]
+script = ExtResource("3_r8gew")
+id = "lakes"
+name = "Lake Country"
+heights = "18–40 m"
+blurb = "Pine bluffs over deep lakes. In winter the ice sings."
+stars_to_unlock = 9
+color = Color(0.35, 0.5, 0.6, 1)
+cliffs = Array[ExtResource("1_fydur")]([ExtResource("2_geegw"), ExtResource("3_gvdya"), ExtResource("4_kxeal"), ExtResource("5_i6u3g"), ExtResource("6_lsoiu")])

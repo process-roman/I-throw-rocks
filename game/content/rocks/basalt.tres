@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="RockDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/rock_def.gd" id="1_xd00a"]
+
+[resource]
+script = ExtResource("1_xd00a")
+id = "basalt"
+name = "Basalt boulder"
+blurb = "Heavy, short range, huge splash."
+mass = 6.0
+size = 0.2
+flat = 0.85
+vt = 60.0
+curve = 0.25
+power_mult = 0.72
+color = Color(0.22, 0.21, 0.23, 1)
+rarity = 0.7
+unlock_stars = 3

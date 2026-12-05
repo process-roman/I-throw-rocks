@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="UpgradeDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/upgrade_def.gd" id="1_5usq0"]
+
+[resource]
+script = ExtResource("1_5usq0")
+id = "arm"
+name = "Arm"
+blurb = "Throw faster and further."
+costs = PackedInt32Array(60, 110, 180, 270, 380)
+per_level = 1.1
+unit = "+%.1f m/s throw speed"

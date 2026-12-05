@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="RockDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/rock_def.gd" id="1_kfqfb"]
+
+[resource]
+script = ExtResource("1_kfqfb")
+id = "pumice"
+name = "Pumice"
+blurb = "So light it floats."
+mass = 0.35
+size = 0.13
+flat = 0.8
+vt = 16.0
+curve = 0.9
+power_mult = 1.05
+skip = 0.4
+color = Color(0.84, 0.82, 0.76, 1)
+rarity = 0.5
+unlock_stars = 13
+special = "float"

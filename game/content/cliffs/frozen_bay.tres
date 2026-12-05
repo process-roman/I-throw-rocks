@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="CliffDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/goal_def.gd" id="1_ioy12"]
+[ext_resource type="Script" path="res://scripts/data/cliff_def.gd" id="2_cklli"]
+
+[sub_resource type="Resource" id="Resource_y2tdr"]
+script = ExtResource("1_ioy12")
+kind = "punch_target"
+text = "Punch through inside the ring"
+hint = "Heavy rock, aimed at the ring."
+
+[sub_resource type="Resource" id="Resource_uf0o1"]
+script = ExtResource("1_ioy12")
+kind = "ice_cells_window"
+value = 8.0
+window = 3
+text = "Break 8 ice cells in 3 throws"
+hint = "Boulders smash the most ice."
+
+[sub_resource type="Resource" id="Resource_sa2x3"]
+script = ExtResource("1_ioy12")
+value = 48.0
+text = "Throw past 48 m"
+hint = "Full power, clean release. A stronger Arm helps."
+
+[resource]
+script = ExtResource("2_cklli")
+id = "frozen_bay"
+name = "Frozen Bay"
+height = 32.0
+postcard = "A whole bay of black ice."
+ice = true
+clear = false
+wind = 0.9
+target_distance = 30.0
+target_x = -2.0
+sky_top = Color(0.52, 0.63, 0.8, 1)
+sky_horizon = Color(0.93, 0.95, 0.97, 1)
+water_deep = Color(0.02, 0.07, 0.1, 1)
+water_shallow = Color(0.04, 0.12, 0.16, 1)
+rock_color = Color(0.5, 0.5, 0.53, 1)
+props = "pines"
+goals = Array[ExtResource("1_ioy12")]([SubResource("Resource_y2tdr"), SubResource("Resource_uf0o1"), SubResource("Resource_sa2x3")])

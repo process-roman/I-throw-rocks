@@ -7,7 +7,7 @@ extends Node3D
 const TOP := 0.07            # ice surface height (water is at 0)
 const THICK := 0.09
 const SPACING := 1.8         # average cell size, m
-const PUNCH_ENERGY := 180.0  # J needed to go through
+const PUNCH_ENERGY := 250.0  # J of downward (normal) impact energy needed to go through
 const CRACK_SPEED := 30.0    # m/s, how fast a crack runs (visual)
 const LAKE_HALF_WIDTH := 600.0
 const LAKE_FAR := -1000.0
@@ -226,7 +226,7 @@ func broken_count() -> int:
 
 # ------------------------------------------------------------------ breaking
 
-## A rock hits the ice at pos with this much energy (J).
+## A rock hits the ice at pos with this much downward (normal) energy (J): a glancing stone skids rather than punching.
 ## Returns {"punched", "cells" (broken), "cracks" (new crack segments), "crack_time" (s the cracks run)}.
 func hit(pos: Vector3, energy: float) -> Dictionary:
 	var xz := Vector2(pos.x, pos.z)

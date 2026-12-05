@@ -1,13 +1,16 @@
 extends CanvasLayer
-## Grey-box HUD: settings buttons, hint line, splash name + score count-up, the friend's bubble,
+## Cliff-top HUD: where you are, your stars and the three goals (top left); pebbles, Menu, Spit (top right);
+## the hint line, splash name + score count-up, the friend's bubble, toasts for goals and unlocks,
 ## the free-fall timer, the replay badge, flash messages and the debug overlay.
 
 signal spit_pressed
-signal assist_toggled(on: bool)
-signal left_toggled(on: bool)
+signal menu_pressed
 signal cliff_pressed
-signal debug_toggled(on: bool)
 signal next_pressed
+signal offer_pressed
+
+const GOLD := Color(1.0, 0.84, 0.35)
+const TOAST_TIME := 2.0
 
 var debug_label: Label
 var hint_label: Label
@@ -18,14 +21,22 @@ var parts_label: Label
 var flash_label: Label
 var timer_label: Label
 var replay_label: Label
+var place_label: Label
+var stars_label: RichTextLabel
+var goal_labels: Array[Label] = []
+var pebbles_label: Label
+var gain_label: Label
+var toast_label: Label
 var friend_panel: PanelContainer
 var friend_label: Label
 var cliff_button: Button
-var assist_button: Button
-var debug_button: Button
 var next_button: Button
+var offer_button: Button
 var _flash_t := 0.0
 var _friend_t := 0.0
+var _gain_t := 0.0
+var _toast_t := 0.0
+var _toasts: Array[Array] = []
 var _clock := 0.0
 
 
@@ -35,31 +46,61 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
+	# top left: where you are and what to do here
+	var info := VBoxContainer.new()
+	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info.offset_left = 18.0
+	info.offset_top = 14.0
+	info.offset_right = 480.0
+	info.add_theme_constant_override("separation", 2)
+	root.add_child(info)
+	place_label = _label(30, HORIZONTAL_ALIGNMENT_LEFT)
+	info.add_child(place_label)
+	stars_label = RichTextLabel.new()
+	stars_label.bbcode_enabled = true
+	stars_label.fit_content = true
+	stars_label.scroll_active = false
+	stars_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stars_label.add_theme_font_size_override("normal_font_size", 34)
+	stars_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	stars_label.add_theme_constant_override("outline_size", 8)
+	info.add_child(stars_label)
+	for i in 3:
+		var g := _label(23, HORIZONTAL_ALIGNMENT_LEFT)
+		goal_labels.append(g)
+		info.add_child(g)
+
+	# top right: pebbles and buttons
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.anchor_left = 1.0
 	box.anchor_right = 1.0
-	box.offset_left = -214.0
+	box.offset_left = -194.0
 	box.offset_right = -14.0
 	box.offset_top = 14.0
 	box.add_theme_constant_override("separation", 8)
 	root.add_child(box)
-	box.add_child(_button("Spit", false, func(_on: bool) -> void: spit_pressed.emit()))
-	assist_button = _button("Assist arc", true, func(on: bool) -> void: assist_toggled.emit(on))
-	box.add_child(assist_button)
-	box.add_child(_button("Left-handed", true, func(on: bool) -> void: left_toggled.emit(on)))
-	cliff_button = _button("Sea cliff 35 m", false, func(_on: bool) -> void: cliff_pressed.emit())
+	pebbles_label = _label(30, HORIZONTAL_ALIGNMENT_RIGHT)
+	box.add_child(pebbles_label)
+	gain_label = _label(24, HORIZONTAL_ALIGNMENT_RIGHT)
+	gain_label.add_theme_color_override("font_color", GOLD)
+	box.add_child(gain_label)
+	box.add_child(_button("Menu", func() -> void: menu_pressed.emit()))
+	box.add_child(_button("Spit", func() -> void: spit_pressed.emit()))
+	cliff_button = _button("Next cliff", func() -> void: cliff_pressed.emit())
+	cliff_button.visible = false
 	box.add_child(cliff_button)
-	debug_button = _button("Debug", true, func(on: bool) -> void: debug_toggled.emit(on))
-	debug_button.button_pressed = true
-	box.add_child(debug_button)
 
 	debug_label = _label(19, HORIZONTAL_ALIGNMENT_LEFT)
 	debug_label.anchor_right = 0.0
-	debug_label.offset_left = 14.0
-	debug_label.offset_top = 14.0
-	debug_label.offset_right = 500.0
+	debug_label.offset_left = 18.0
+	debug_label.offset_top = 210.0
+	debug_label.offset_right = 520.0
 	root.add_child(debug_label)
+
+	toast_label = _label(34, HORIZONTAL_ALIGNMENT_CENTER)
+	_place(toast_label, 0.19)
+	root.add_child(toast_label)
 
 	timer_label = _label(64, HORIZONTAL_ALIGNMENT_CENTER)
 	_place(timer_label, 0.4)
@@ -85,7 +126,7 @@ func _ready() -> void:
 
 	replay_label = _label(30, HORIZONTAL_ALIGNMENT_CENTER)
 	replay_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
-	_place(replay_label, 0.24)
+	_place(replay_label, 0.26)
 	root.add_child(replay_label)
 
 	friend_panel = PanelContainer.new()
@@ -121,17 +162,33 @@ func _ready() -> void:
 	hint_label.offset_bottom = -120.0
 	root.add_child(hint_label)
 
-	next_button = _button("Next  ▶", false, func(_on: bool) -> void: next_pressed.emit())
-	next_button.anchor_left = 1.0
-	next_button.anchor_right = 1.0
-	next_button.anchor_top = 1.0
-	next_button.anchor_bottom = 1.0
-	next_button.offset_left = -214.0
-	next_button.offset_right = -14.0
-	next_button.offset_top = -100.0
-	next_button.offset_bottom = -30.0
+	next_button = _button("Next  ▶", func() -> void: next_pressed.emit())
+	_bottom(next_button, true)
 	next_button.visible = false
 	root.add_child(next_button)
+
+	offer_button = _button("Show the arc", func() -> void:
+		offer_button.visible = false
+		offer_pressed.emit())
+	offer_button.custom_minimum_size = Vector2(250.0, 62.0)
+	_bottom(offer_button, false)
+	offer_button.visible = false
+	root.add_child(offer_button)
+
+
+func _bottom(b: Button, right: bool) -> void:
+	b.anchor_top = 1.0
+	b.anchor_bottom = 1.0
+	b.offset_top = -100.0
+	b.offset_bottom = -30.0
+	if right:
+		b.anchor_left = 1.0
+		b.anchor_right = 1.0
+		b.offset_left = -214.0
+		b.offset_right = -14.0
+	else:
+		b.offset_left = 14.0
+		b.offset_right = 264.0
 
 
 func _place(l: Label, at: float) -> void:
@@ -139,17 +196,13 @@ func _place(l: Label, at: float) -> void:
 	l.anchor_bottom = at
 
 
-func _button(text: String, toggle: bool, on_press: Callable) -> Button:
+func _button(text: String, on_press: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.toggle_mode = toggle
-	b.custom_minimum_size = Vector2(200.0, 62.0)
+	b.custom_minimum_size = Vector2(180.0, 62.0)
 	b.add_theme_font_size_override("font_size", 24)
 	b.focus_mode = Control.FOCUS_NONE
-	if toggle:
-		b.toggled.connect(on_press)
-	else:
-		b.pressed.connect(func() -> void: on_press.call(false))
+	b.pressed.connect(on_press)
 	return b
 
 
@@ -166,25 +219,61 @@ func _label(size: int, align: HorizontalAlignment) -> Label:
 	return l
 
 
+# ---------------------------------------------------------------- where you are
+
+static func height_text(h: float) -> String:
+	return "%s m" % (str(h) if h < 10.0 else str(int(h)))
+
+
+static func stars_text(stars: Array) -> String:
+	var s := ""
+	for on in stars:
+		s += "★" if on else "☆"
+	return s
+
+
+func set_place(cliff_name: String, h: float) -> void:
+	place_label.text = "%s · %s" % [cliff_name, height_text(h)]
+
+
+## goals: [{"text", "done", "progress"}]. An empty list hides the stars and goals (test cliffs).
+func set_goals(stars: Array, goals: Array) -> void:
+	stars_label.text = _stars_bb(stars) if not goals.is_empty() else "Test cliff"
+	for i in goal_labels.size():
+		var l := goal_labels[i]
+		if i >= goals.size():
+			l.text = ""
+			continue
+		var g: Dictionary = goals[i]
+		var done: bool = g["done"]
+		var prog: String = g.get("progress", "")
+		l.text = "%s %s%s" % ["✓" if done else "○", g["text"], ("  (%s)" % prog) if prog != "" and not done else ""]
+		l.add_theme_color_override("font_color", GOLD if done else Color(0.95, 0.95, 0.95))
+
+
+func set_sandbox(on: bool) -> void:
+	cliff_button.visible = on
+
+
+func set_pebbles(n: int, gain: int = 0) -> void:
+	pebbles_label.text = "● %d" % n
+	if gain > 0:
+		gain_label.text = "+%d" % gain
+		_gain_t = 2.5
+
+
+# ---------------------------------------------------------------- the throw
+
 func set_debug(text: String) -> void:
 	debug_label.text = text
 
 
 func set_debug_visible(on: bool) -> void:
 	debug_label.visible = on
-	debug_button.set_pressed_no_signal(on)
-
-
-func set_assist(on: bool) -> void:
-	assist_button.set_pressed_no_signal(on)
 
 
 func set_hint(text: String) -> void:
 	hint_label.text = text
-
-
-func set_cliff_label(cliff_name: String, h: float) -> void:
-	cliff_button.text = "%s %s m" % [cliff_name, str(h) if h < 10.0 else str(int(h))]
 
 
 func show_splash(title: String, color: Color) -> void:
@@ -222,6 +311,16 @@ func set_next_visible(on: bool) -> void:
 	next_button.visible = on
 
 
+## The safety net: a button offering help (the assist arc).
+func offer(text: String) -> void:
+	offer_button.text = text
+	offer_button.visible = true
+
+
+func clear_offer() -> void:
+	offer_button.visible = false
+
+
 func say(who: String, text: String) -> void:
 	friend_label.text = "%s: %s" % [who, text]
 	friend_panel.visible = true
@@ -237,13 +336,41 @@ func flash(text: String, color: Color = Color(1.0, 0.88, 0.4)) -> void:
 	_flash_t = 1.4
 
 
+## Goals, unlocks and finales queue up and show one after another.
+func toast(text: String, color: Color = GOLD) -> void:
+	_toasts.append([text, color])
+
+
 func _process(delta: float) -> void:
 	var dt := delta / maxf(Engine.time_scale, 0.01)
 	_clock += dt
 	_flash_t = maxf(_flash_t - dt, 0.0)
 	flash_label.modulate.a = clampf(_flash_t / 0.4, 0.0, 1.0)
+	_gain_t = maxf(_gain_t - dt, 0.0)
+	gain_label.modulate.a = clampf(_gain_t / 0.6, 0.0, 1.0)
 	if _friend_t > 0.0:
 		_friend_t -= dt
 		if _friend_t <= 0.0:
 			friend_panel.visible = false
+	_toast_t -= dt
+	if _toast_t <= 0.0:
+		if _toasts.is_empty():
+			toast_label.text = ""
+		else:
+			var t: Array = _toasts.pop_front()
+			toast_label.text = t[0]
+			toast_label.add_theme_color_override("font_color", t[1])
+			toast_label.scale = Vector2(0.7, 0.7)
+			toast_label.pivot_offset = Vector2(360.0, 20.0)
+			toast_label.create_tween().tween_property(toast_label, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			_toast_t = TOAST_TIME
+	toast_label.modulate.a = clampf(_toast_t / 0.3, 0.0, 1.0) if not toast_label.text.is_empty() else 0.0
 	replay_label.modulate.a = 0.55 + 0.45 * absf(sin(_clock * 3.0))
+
+
+## Earned stars gold, the rest dim, so the count reads at a glance.
+func _stars_bb(stars: Array) -> String:
+	var s := ""
+	for on in stars:
+		s += "[color=#ffd659]★[/color]" if on else "[color=#8a8f96]★[/color]"
+	return s

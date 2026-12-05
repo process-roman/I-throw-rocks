@@ -88,6 +88,15 @@ Goal: a complete two-region career loop.
 
 **Gate 3:** a new player finishes Region 1 in 1–2 sessions without help and wants to continue.
 
+**Status (Dec 2026):**
+- Items 1–9 exist in grey-box form in `game/`. See `game/README.md`.
+- Item 10 (art pass) is a light pass only: per-cliff sky, water and rock palettes; quarry walls; pine shores; snow.
+- Started before Gates 0, 1 and 2 were run.
+- The goals were checked against simulated throws (`game/tools/tune.gd`), not against players.
+- Still needed:
+  - the real art pass (low-poly kit, painterly skies, hero cliffs);
+  - tuning goal values, pebble payouts and upgrade costs from Gate 3 playtests.
+
 ---
 
 ## Phase 4 — Sharing, monetization, polish · ~4 weeks
@@ -125,3 +134,4 @@ Goal: a complete two-region career loop.
 2. Gate 1 playtest of the build in `game/` (see `game/README.md`): 5 testers, 50+ throws each.
 3. Tune the flick (power range, clean-release window, spin gain) from what testers actually do.
 4. Gate 2 blind playtest of the impact moment; line up the VFX artist and sound designer.
+5. Gate 3 playtest of the career: new players, fresh save, no help. Do they sink the pallet in 1–2 sessions?

@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="CliffDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/goal_def.gd" id="1_rwcrk"]
+[ext_resource type="Script" path="res://scripts/data/cliff_def.gd" id="2_sqxx5"]
+
+[sub_resource type="Resource" id="Resource_40ht4"]
+script = ExtResource("1_rwcrk")
+kind = "target"
+text = "Land in the ring"
+hint = "The ring is a little left. Aim by flicking slightly left."
+
+[sub_resource type="Resource" id="Resource_bpx08"]
+script = ExtResource("1_rwcrk")
+kind = "splash_kind"
+what = "Column"
+text = "Make a Column"
+hint = "A basalt boulder, lobbed gently so it drops in steep, goes up as a column."
+
+[sub_resource type="Resource" id="Resource_3nmse"]
+script = ExtResource("1_rwcrk")
+kind = "splash_height"
+value = 3.5
+text = "Make a 3.5 m splash"
+hint = "Only a boulder goes that high from here."
+
+[resource]
+script = ExtResource("2_sqxx5")
+id = "the_lip"
+name = "The Lip"
+height = 12.0
+postcard = "The ledge everyone talks about."
+target_distance = 24.0
+target_x = -4.0
+sky_top = Color(0.35, 0.55, 0.8, 1)
+sky_horizon = Color(0.88, 0.85, 0.76, 1)
+water_deep = Color(0.05, 0.24, 0.22, 1)
+water_shallow = Color(0.18, 0.46, 0.4, 1)
+rock_color = Color(0.66, 0.62, 0.55, 1)
+props = "quarry"
+goals = Array[ExtResource("1_rwcrk")]([SubResource("Resource_40ht4"), SubResource("Resource_bpx08"), SubResource("Resource_3nmse")])

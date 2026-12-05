@@ -5,7 +5,7 @@ extends RefCounted
 
 const BASE := {
 	"Rip": 300, "Double Crown": 220, "Column": 160, "Crown": 100, "Bellyflop": 50, "Kerplunk": 40,
-	"Punch-through": 140, "Ice skitter": 70,
+	"Punch-through": 140, "Ice skitter": 70, "Thunk": 120,
 }
 const STEEP_ENTRY := 20.0   # degrees from vertical a perfect throw must beat
 

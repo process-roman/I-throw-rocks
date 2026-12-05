@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="CliffDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/goal_def.gd" id="1_teo50"]
+[ext_resource type="Script" path="res://scripts/data/cliff_def.gd" id="2_fk31f"]
+
+[sub_resource type="Resource" id="Resource_5dgpt"]
+script = ExtResource("1_teo50")
+kind = "target"
+text = "Land in the ring"
+hint = "It's far out: a firm flick, and spit first to read the wind."
+
+[sub_resource type="Resource" id="Resource_djtg2"]
+script = ExtResource("1_teo50")
+kind = "fall_time"
+value = 3.0
+text = "Fall for 3 seconds"
+hint = "A faster throw goes higher and stays up longer. A stronger Arm helps."
+
+[sub_resource type="Resource" id="Resource_da25l"]
+script = ExtResource("1_teo50")
+kind = "splash_kind"
+what = "Column"
+text = "Make a Column"
+hint = "A boulder makes a column."
+
+[resource]
+script = ExtResource("2_fk31f")
+id = "echo_crag"
+name = "Echo Crag"
+height = 28.0
+postcard = "Shout and the crag shouts back."
+wind = 0.9
+target_distance = 30.0
+sky_top = Color(0.4, 0.55, 0.75, 1)
+sky_horizon = Color(0.85, 0.88, 0.9, 1)
+water_deep = Color(0.04, 0.16, 0.22, 1)
+water_shallow = Color(0.1, 0.3, 0.36, 1)
+rock_color = Color(0.45, 0.45, 0.48, 1)
+props = "pines"
+goals = Array[ExtResource("1_teo50")]([SubResource("Resource_5dgpt"), SubResource("Resource_djtg2"), SubResource("Resource_da25l")])

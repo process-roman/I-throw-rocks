@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="RockDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/rock_def.gd" id="1_rsvf7"]
+
+[resource]
+script = ExtResource("1_rsvf7")
+id = "river"
+name = "River stone"
+blurb = "Flat and light. Skips well."
+mass = 0.7
+size = 0.1
+flat = 0.45
+vt = 28.0
+curve = 1.2
+power_mult = 1.12
+skip = 1.0
+color = Color(0.66, 0.62, 0.55, 1)

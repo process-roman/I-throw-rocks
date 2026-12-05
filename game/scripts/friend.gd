@@ -26,6 +26,9 @@ static func react(info: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	elif kind == "Column":
 		mood = 2
 		lines = ["Look at that column!", "Big boy. Big splash."]
+	elif kind == "Thunk":
+		mood = 2
+		lines = ["Ha! Right on the pallet!", "Thunk! It's riding lower now.", "Load it up!"]
 	elif kind == "Punch-through":
 		mood = 2
 		lines = ["Straight through the ice!", "Hear that crack?"]
