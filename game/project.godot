@@ -11,10 +11,11 @@ config_version=5
 [application]
 
 config/name="Cliff Rocks"
-config/description="Grey-box build: core throw, impact moment, two-region career, replay studio and store prep"
-run/main_scene="res://scenes/main.tscn"
+config/description="Cliff Rocks: drop and throw rocks into deep water, rank every splash, road-trip from spot to spot"
+run/main_scene="res://scenes/app.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"
+config/quit_on_go_back=false
 
 [display]
 
